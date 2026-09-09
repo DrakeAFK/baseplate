@@ -1,0 +1,1 @@
+{"name":"Baseplate","short_name":"Baseplate","description":"Your projects, plans, notes, and next steps. Together.","start_url":"/today","display":"standalone","background_color":"#111513","theme_color":"#111513","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}],"shortcuts":[{"name":"Inbox","url":"/inbox"},{"name":"Work","url":"/tasks"}]}

@@ -15,6 +15,9 @@ export const PATCH: RequestHandler = async ({ request, params }) => {
 		const payload = schema.parse(await request.json());
 		return json({ project: updateProject(params.id, payload) });
 	} catch (error) {
-		return json({ error: error instanceof Error ? error.message : 'Invalid request' }, { status: 400 });
+		return json(
+			{ error: error instanceof Error ? error.message : 'Invalid request' },
+			{ status: 400 }
+		);
 	}
 };

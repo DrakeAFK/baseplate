@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { createTask } from '$lib/server/services/workspace';
+import { createTask, listTasks } from '$lib/server/services/workspace';
 
 const schema = z.object({
 	projectId: z.string().min(1),
@@ -21,6 +21,17 @@ export const POST: RequestHandler = async ({ request }) => {
 		const payload = schema.parse(await request.json());
 		return json({ task: createTask(payload) });
 	} catch (error) {
-		return json({ error: error instanceof Error ? error.message : 'Invalid request' }, { status: 400 });
+		return json(
+			{ error: error instanceof Error ? error.message : 'Invalid request' },
+			{ status: 400 }
+		);
 	}
 };
+
+export const GET: RequestHandler = ({ url }) =>
+	json({
+		tasks: listTasks().filter(
+			(task) =>
+				!url.searchParams.get('projectId') || task.project_id === url.searchParams.get('projectId')
+		)
+	});

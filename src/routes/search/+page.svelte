@@ -1,139 +1,131 @@
 <script lang="ts">
-	import type { PageData } from './$types';
+	import { page } from '$app/state';
+	import { api } from '$lib/client/api';
 	import { formatRelative } from '$lib/utils/dates';
-	import { onDestroy } from 'svelte';
-
+	import { onMount } from 'svelte';
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import type { SearchResult } from '$lib/types/models';
+	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
-	let q = $state('');
-	let type = $state<'all' | 'project' | 'task' | 'note' | 'meeting'>('all');
-	let projectId = $state('');
-	let loading = $state(false);
-	let error = $state('');
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let searchRun = 0;
-	let results = $state<
-		Array<{
-			object_type: string;
-			object_id: string;
-			title: string;
-			body: string;
-			project_title: string;
-			updated_at: string;
-			project_slug: string | null;
-			href: string | null;
-		}>
-	>([]);
-
-	function scheduleSearch(): void {
-		if (timer) clearTimeout(timer);
-		if (!q.trim()) {
-			results = [];
-			loading = false;
-			error = '';
-			return;
-		}
-		timer = setTimeout(() => void search(), 180);
-	}
-
-	async function search() {
-		if (!q.trim()) {
-			results = [];
-			return;
-		}
-		const run = ++searchRun;
-		loading = true;
-		error = '';
-		const params = new URLSearchParams({ q, type });
-		if (projectId) params.set('projectId', projectId);
+	let q = $state(''),
+		type = $state('all'),
+		projectId = $state(''),
+		archived = $state(false),
+		loading = $state(false),
+		error = $state(''),
+		results = $state<SearchResult[]>([]),
+		saved = $state<Array<{ q: string; type: string; projectId: string }>>([]);
+	onMount(() => {
 		try {
-			const response = await fetch(`/api/search?${params.toString()}`);
-			const payload = await response.json();
-			if (run !== searchRun) return;
-			if (!response.ok) {
-				error = payload?.error ?? 'Search failed';
+			saved = JSON.parse(localStorage.getItem('bp-searches') ?? '[]');
+		} catch {
+			saved = [];
+		}
+		q = page.url.searchParams.get('q') ?? '';
+	});
+	$effect(() => {
+		const query = q,
+			kind = type,
+			project = projectId,
+			include = archived;
+		let cancelled = false;
+		const timer = setTimeout(async () => {
+			if (!query.trim()) {
 				results = [];
+				loading = false;
 				return;
 			}
-			results = payload.results ?? [];
-		} catch {
-			if (run !== searchRun) return;
-			error = 'Search failed';
-			results = [];
-		} finally {
-			if (run === searchRun) loading = false;
-		}
-	}
-
-	onDestroy(() => {
-		if (timer) clearTimeout(timer);
+			loading = true;
+			error = '';
+			try {
+				const params = new URLSearchParams({ q: query, type: kind });
+				if (project) params.set('projectId', project);
+				if (include) params.set('archived', 'true');
+				const data = await api<{ results: SearchResult[] }>(`/api/search?${params}`);
+				if (!cancelled) results = data.results;
+			} catch (e) {
+				if (!cancelled) error = (e as Error).message;
+			} finally {
+				if (!cancelled) loading = false;
+			}
+		}, 180);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
 	});
+	function saveSearch() {
+		if (!q.trim()) return;
+		saved = [{ q, type, projectId }, ...saved.filter((s) => s.q !== q)].slice(0, 8);
+		localStorage.setItem('bp-searches', JSON.stringify(saved));
+	}
 </script>
 
-<div class="bp-page">
-	<section class="bp-hero pb-4">
-		<div class="bp-toolbar">
-			<div>
-				<p class="bp-kicker">Search</p>
-				<h1 class="bp-page-title">Search</h1>
-			</div>
-			<span class="bp-pill">{loading ? 'Searching' : `${results.length} results`}</span>
+<div class="page">
+	<header class="page-heading">
+		<div>
+			<p class="eyebrow">Find the thread again</p>
+			<h1>Search</h1>
+			<p class="subtitle">Across project names, task context, and the words in your notes.</p>
 		</div>
-	</section>
-
-	<section class="bp-panel p-3">
-		<div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_12rem_14rem_auto]">
-			<input class="input input-bordered" bind:value={q} oninput={scheduleSearch} placeholder="Search projects, tasks, notes, meetings" />
-			<select class="select select-bordered" bind:value={type} onchange={search}>
-				<option value="all">All types</option>
-				<option value="project">Projects</option>
-				<option value="task">Tasks</option>
-				<option value="note">Notes</option>
-				<option value="meeting">Meetings</option>
-			</select>
-			<select class="select select-bordered" bind:value={projectId} onchange={search}>
-				<option value="">All projects</option>
-				{#each data.projects as project}
-					<option value={project.id}>{project.title}</option>
-				{/each}
-			</select>
-			<button class="btn btn-primary" onclick={search} disabled={!q.trim() || loading}>{loading ? 'Searching...' : 'Search'}</button>
-		</div>
-		{#if error}
-			<p class="mt-3 text-sm text-error">{error}</p>
-		{/if}
-	</section>
-
-	<section class="bp-panel overflow-hidden">
-		{#if results.length}
-			<table class="bp-data-table">
-				<thead>
-					<tr>
-						<th class="w-[44%]">Result</th>
-						<th>Type</th>
-						<th>Project</th>
-						<th>Updated</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each results as result}
-						<tr>
-							<td>
-								<a class="block min-w-0" href={result.href ?? '/search'}>
-									<p class="truncate font-medium text-white">{result.title}</p>
-									<p class="mt-1 line-clamp-2 text-sm text-base-content/55">{result.body.slice(0, 220)}</p>
-								</a>
-							</td>
-							<td><span class="badge badge-ghost">{result.object_type}</span></td>
-							<td><p class="truncate text-sm text-base-content/65">{result.project_title || 'Global'}</p></td>
-							<td><p class="bp-meta">{formatRelative(result.updated_at)}</p></td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		{:else}
-			<div class="bp-empty m-4 p-10 text-center">
-				{q.trim() ? 'No results matched this query.' : 'Search project names, task titles, note bodies, and meeting notes.'}
-			</div>
-		{/if}
-	</section>
+	</header>
+	<div class="filter-bar">
+		<label class="search-field"
+			><Icon name="search" /><input
+				aria-label="Search workspace"
+				bind:value={q}
+				placeholder="What are you looking for?"
+			/></label
+		><select aria-label="Search type" bind:value={type}
+			><option value="all">Everything</option><option value="project">Projects</option><option
+				value="task">Tasks</option
+			><option value="note">Notes</option><option value="meeting">Meetings</option></select
+		><select aria-label="Search project" bind:value={projectId}
+			><option value="">All projects</option>{#each data.projects as p}<option value={p.id}
+					>{p.title}</option
+				>{/each}</select
+		>
+	</div>
+	<div class="section-heading">
+		<label class="actions small-text"
+			><input type="checkbox" bind:checked={archived} />Include archive</label
+		><button class="text-link" onclick={saveSearch} disabled={!q.trim()}>Save search</button>
+	</div>
+	{#if saved.length}<div class="actions" style="margin-bottom:22px">
+			{#each saved as item}<button
+					class="button small"
+					onclick={() => {
+						q = item.q;
+						type = item.type;
+						projectId = item.projectId;
+					}}>{item.q}</button
+				>{/each}<button
+				class="icon-button small"
+				aria-label="Clear saved searches"
+				onclick={() => {
+					saved = [];
+					localStorage.removeItem('bp-searches');
+				}}><Icon name="close" size={16} /></button
+			>
+		</div>{/if}{#if error}<p class="notice error">{error}</p>{/if}
+	<p class="muted small-text" style="margin-bottom:15px" role="status">
+		{loading ? 'Searching…' : q ? `${results.length} results` : ''}
+	</p>
+	<div class="search-results">
+		{#each results as result}<a class="search-result" href={result.href ?? '/search'}
+				><span class="badge">{result.object_type}</span>
+				<h2>{result.title}</h2>
+				<p>{result.body}</p>
+				<small>{result.project_title || 'Workspace'} · {formatRelative(result.updated_at)}</small
+				></a
+			>{:else}{#if !loading}<div class="empty">
+					<Icon name="search" size={30} />
+					<h2>{q ? 'No matches yet.' : 'Your work is worth finding.'}</h2>
+					<p>
+						{q
+							? 'Try a different word or broaden the filters.'
+							: 'Search a phrase, a project, or a decision you want to revisit.'}
+					</p>
+				</div>{/if}{/each}
+	</div>
 </div>

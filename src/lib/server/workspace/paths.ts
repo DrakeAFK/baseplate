@@ -34,13 +34,22 @@ export function getProjectHomePath(slug: string): string {
 	return path.join(getProjectDir(slug), 'project.md');
 }
 
-export function getProjectNotePath(slug: string, kind: 'note' | 'doc' | 'decision', noteSlug: string): string {
+export function getProjectNotePath(
+	slug: string,
+	kind: 'note' | 'doc' | 'decision',
+	noteSlug: string
+): string {
 	const folder = kind === 'note' ? 'notes' : kind === 'doc' ? 'docs' : 'decisions';
 	return path.join(getProjectDir(slug), folder, `${noteSlug}.md`);
 }
 
 export function getMeetingPath(slug: string, meetingDate: string, meetingSlug: string): string {
-	return path.join(getProjectDir(slug), 'meetings', yearFromDate(meetingDate), `${meetingDate}--${meetingSlug}.md`);
+	return path.join(
+		getProjectDir(slug),
+		'meetings',
+		yearFromDate(meetingDate),
+		`${meetingDate}--${meetingSlug}.md`
+	);
 }
 
 export function getDailyNotePath(noteDate: string): string {

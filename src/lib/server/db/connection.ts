@@ -21,3 +21,8 @@ export function getDb(): Database.Database {
 	migrate(db);
 	return db;
 }
+
+export function closeDb(): void {
+	db?.close();
+	db = null;
+}

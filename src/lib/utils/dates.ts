@@ -44,5 +44,9 @@ export function formatRelative(value: string): string {
 
 export function formatDate(value: string): string {
 	const parsed = isDateOnly(value) ? parseDateOnly(value) : new Date(value);
-	return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(parsed);
+	return new Intl.DateTimeFormat('en-US', {
+		month: 'short',
+		day: 'numeric',
+		year: 'numeric'
+	}).format(parsed);
 }

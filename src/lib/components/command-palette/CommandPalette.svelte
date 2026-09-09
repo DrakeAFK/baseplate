@@ -1,105 +1,125 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { tick } from 'svelte';
-	import { cn } from '$lib/utils/cn';
-
+	import { api } from '$lib/client/api';
+	import Modal from '../ui/Modal.svelte';
+	import Icon from '../ui/Icon.svelte';
 	let {
 		open = false,
 		items = [],
 		onClose = () => {},
-		onAction = (_action: string) => {}
+		onAction = (_: string) => {}
 	}: {
 		open?: boolean;
-		items: Array<{ id: string; group: string; label: string; href: string | null; action: string | null }>;
+		items: Array<{
+			id: string;
+			group: string;
+			label: string;
+			href: string | null;
+			action: string | null;
+		}>;
 		onClose?: () => void;
 		onAction?: (action: string) => void;
 	} = $props();
-
-	let query = $state('');
-	let activeIndex = $state(0);
-	let inputEl = $state<HTMLInputElement | null>(null);
-	let filtered = $derived(
-		items.filter((item) => item.label.toLowerCase().includes(query.toLowerCase()) || item.group.toLowerCase().includes(query.toLowerCase()))
-	);
-
+	let query = $state(''),
+		active = $state(0),
+		matches = $state<typeof items>([]),
+		loading = $state(false),
+		error = $state('');
+	const results = $derived(query.trim() ? matches : items);
 	$effect(() => {
-		if (!open) return;
-		query = '';
-		activeIndex = 0;
-		void tick().then(() => inputEl?.focus());
-	});
-
-	$effect(() => {
-		if (activeIndex >= filtered.length) {
-			activeIndex = Math.max(0, filtered.length - 1);
+		if (open) {
+			query = '';
+			active = 0;
+			error = '';
 		}
 	});
-
-	function activate(item: (typeof items)[number]): void {
-		if (item.href) goto(item.href);
-		if (item.action) onAction(item.action);
+	$effect(() => {
+		const q = query;
+		active = 0;
+		let cancelled = false;
+		if (!q.trim()) {
+			matches = [];
+			loading = false;
+			return;
+		}
+		loading = true;
+		const timer = setTimeout(async () => {
+			try {
+				const result = await api<{
+					results: Array<{
+						object_type: string;
+						object_id: string;
+						title: string;
+						href: string | null;
+					}>;
+				}>(`/api/search?q=${encodeURIComponent(q)}`);
+				if (cancelled) return;
+				matches = [
+					...items.filter((i) => i.label.toLowerCase().includes(q.toLowerCase()) && i.action),
+					...result.results.map((r) => ({
+						id: r.object_id,
+						group: r.object_type,
+						label: r.title,
+						href: r.href,
+						action: null
+					}))
+				];
+				error = '';
+			} catch {
+				if (!cancelled) error = 'Search is unavailable. Try again when connected.';
+			} finally {
+				if (!cancelled) loading = false;
+			}
+		}, 150);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	});
+	function choose(item: (typeof items)[number]) {
 		onClose();
+		if (item.href) void goto(item.href);
+		if (item.action) onAction(item.action);
 	}
-
-	function handleKeydown(event: KeyboardEvent): void {
-		if (event.key === 'ArrowDown') {
-			event.preventDefault();
-			activeIndex = filtered.length ? (activeIndex + 1) % filtered.length : 0;
+	function keys(e: KeyboardEvent) {
+		if (e.key === 'ArrowDown') {
+			e.preventDefault();
+			active = Math.min(active + 1, results.length - 1);
 		}
-		if (event.key === 'ArrowUp') {
-			event.preventDefault();
-			activeIndex = filtered.length ? (activeIndex - 1 + filtered.length) % filtered.length : 0;
+		if (e.key === 'ArrowUp') {
+			e.preventDefault();
+			active = Math.max(0, active - 1);
 		}
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			const item = filtered[activeIndex] ?? filtered[0];
-			if (item) activate(item);
+		if (e.key === 'Enter' && results[active]) {
+			e.preventDefault();
+			choose(results[active]);
 		}
 	}
 </script>
 
-{#if open}
-	<div
-		class="fixed inset-0 z-50 bg-[rgba(1,4,9,0.8)] p-4 backdrop-blur-sm"
-		role="button"
-		tabindex="0"
-		onclick={onClose}
-		onkeydown={(event) => event.key === 'Escape' && onClose()}
-	>
-		<div class="bp-panel mx-auto mt-12 max-w-2xl overflow-hidden" role="presentation" onclick={(event) => event.stopPropagation()}>
-			<div class="grid gap-3 border-b border-[var(--bp-border)] bg-[#010409] p-3">
-				<div class="flex items-center justify-between gap-3">
-					<p class="bp-kicker">Command</p>
-					<kbd class="kbd">esc</kbd>
-				</div>
-				<div class="border border-[var(--bp-border)] bg-[var(--bp-bg)] px-3 py-2">
-					<input
-						bind:this={inputEl}
-						class="input input-ghost h-10 w-full border-none bg-transparent px-0 text-base shadow-none focus:shadow-none"
-						bind:value={query}
-						onkeydown={handleKeydown}
-						placeholder="Type a command or destination"
-					/>
-				</div>
-			</div>
-			<div class="max-h-[28rem] overflow-y-auto p-1">
-				{#each filtered as item, index (item.id)}
-					<button
-						class={cn(
-							'grid w-full grid-cols-[minmax(0,1fr)_7rem] items-center gap-3 rounded-[0.25rem] px-3 py-2 text-left transition hover:bg-white/10',
-							index === activeIndex && 'bg-white/10'
-						)}
-						onmouseenter={() => (activeIndex = index)}
-						onclick={() => activate(item)}
-					>
-						<span class="truncate font-medium text-white">{item.label}</span>
-						<span class="bp-meta text-right">{item.group}</span>
-					</button>
-				{/each}
-				{#if !filtered.length}
-					<p class="bp-empty m-2 px-4 py-8 text-sm">No matches.</p>
-				{/if}
-			</div>
+{#if open}<Modal title="Find anything" {onClose}
+		><label class="search-field"
+			><Icon name="search" /><input
+				aria-label="Search workspace or commands"
+				bind:value={query}
+				onkeydown={keys}
+				placeholder="Projects, tasks, notes, or a command…"
+				autocomplete="off"
+			/></label
+		>
+		<div class="command-results">
+			{#if loading}<p class="muted">Searching…</p>{/if}{#if error}<p class="error">
+					{error}
+				</p>{/if}{#each results as item, index (item.id)}<button
+					class:chosen={index === active}
+					onclick={() => choose(item)}
+					><Icon
+						name={item.group === 'task' ? 'tasks' : item.group === 'project' ? 'projects' : 'notes'}
+						size={17}
+					/><span>{item.label}</span><small>{item.group}</small></button
+				>{/each}{#if !loading && !results.length}<p class="empty">
+					No matches. Try a different word.
+				</p>{/if}
 		</div>
-	</div>
-{/if}
+		<p class="keyboard-hint">↑ ↓ to move · Enter to open · Esc to close</p></Modal
+	>{/if}

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
+import { recoverInterruptedRestore } from '$lib/server/workspace/recovery';
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
+import { discoverFile, discoverWorkspace, indexHealth } from '$lib/server/workspace/discover';
+import { ConflictError, dateOnly } from '$lib/server/validation';
 import { getDb } from '$lib/server/db/connection';
 import { buildOutgoingLinks } from '$lib/markdown/extract-links';
 import { renderMarkdown } from '$lib/markdown/render';
@@ -26,14 +29,18 @@ import type {
 	TaskPriority,
 	TaskStatus,
 	TaskTreeItem,
-	TodayShortcut,
 	TodayTask,
 	TodayDashboard
 } from '$lib/types/models';
 import { formatDate, formatRelative, nowIso, todayDate } from '$lib/utils/dates';
 import { createId } from '$lib/utils/ids';
 import { toSlug, uniqueSlug } from '$lib/utils/slug';
-import { fileExists, readManagedMarkdown, writeManagedMarkdown } from '$lib/server/workspace/files';
+import {
+	fileExists,
+	readManagedMarkdown,
+	writeManagedMarkdown,
+	revision
+} from '$lib/server/workspace/files';
 import {
 	getDailyNotePath,
 	getInboxPath,
@@ -52,7 +59,10 @@ let watcher: FSWatcher | null = null;
 type Row = Record<string, string | number | null>;
 
 function stripMarkdown(value: string): string {
-	return value.replace(/[#>*_\-\[\]`]/g, ' ').replace(/\s+/g, ' ').trim();
+	return value
+		.replace(/[#>*_\-\[\]`]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
 }
 
 function excerptForBody(body: string): string {
@@ -60,7 +70,8 @@ function excerptForBody(body: string): string {
 }
 
 function projectSlugById(id: string): string | null {
-	const row = getDb().prepare('SELECT slug FROM projects WHERE id = ?').get(id) as { slug: string } | undefined;
+	const row = getDb().prepare('SELECT slug FROM projects WHERE id = ?').get(id) as
+		{ slug: string } | undefined;
 	return row?.slug ?? null;
 }
 
@@ -74,13 +85,11 @@ function projectStatusSortCase(column = 'projects.status'): string {
 	END`;
 }
 
-function labelFromSnakeCase(value: string): string {
-	return value.replaceAll('_', ' ');
-}
-
 function nextProjectSortPosition(status: ProjectStatus): number {
 	const row = getDb()
-		.prepare('SELECT COALESCE(MAX(sort_position), -1) AS max_position FROM projects WHERE status = ?')
+		.prepare(
+			'SELECT COALESCE(MAX(sort_position), -1) AS max_position FROM projects WHERE status = ?'
+		)
 		.get(status) as { max_position: number };
 	return (row.max_position ?? -1) + 1;
 }
@@ -90,21 +99,33 @@ function getWorkspaceSnapshot(): AppShellData['snapshot'] {
 	return {
 		projectCount: Number(
 			(
-				db.prepare("SELECT COUNT(*) AS count FROM projects WHERE archived_at IS NULL AND status != 'archived'").get() as {
+				db
+					.prepare(
+						"SELECT COUNT(*) AS count FROM projects WHERE archived_at IS NULL AND status != 'archived'"
+					)
+					.get() as {
 					count: number;
 				}
 			).count
 		),
 		openTaskCount: Number(
 			(
-				db.prepare("SELECT COUNT(*) AS count FROM tasks WHERE archived_at IS NULL AND status NOT IN ('done', 'cancelled')").get() as {
+				db
+					.prepare(
+						"SELECT COUNT(*) AS count FROM tasks WHERE archived_at IS NULL AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL AND status!='completed') AND status NOT IN ('done', 'cancelled')"
+					)
+					.get() as {
 					count: number;
 				}
 			).count
 		),
 		noteCount: Number(
 			(
-				db.prepare("SELECT COUNT(*) AS count FROM notes WHERE archived_at IS NULL AND kind IN ('note', 'doc', 'decision')").get() as {
+				db
+					.prepare(
+						"SELECT COUNT(*) AS count FROM notes WHERE archived_at IS NULL AND kind IN ('note', 'doc', 'decision')"
+					)
+					.get() as {
 					count: number;
 				}
 			).count
@@ -183,7 +204,10 @@ function upsertSearchRow(
 	projectSlug: string | null
 ): void {
 	const db = getDb();
-	db.prepare('DELETE FROM search_fts WHERE object_type = ? AND object_id = ?').run(objectType, objectId);
+	db.prepare('DELETE FROM search_fts WHERE object_type = ? AND object_id = ?').run(
+		objectType,
+		objectId
+	);
 	db.prepare(
 		'INSERT INTO search_fts (object_type, object_id, title, body, project_title, updated_at, project_slug) VALUES (?, ?, ?, ?, ?, ?, ?)'
 	).run(objectType, objectId, title, body, projectTitle, updatedAt, projectSlug);
@@ -195,30 +219,52 @@ function replaceObjectLinks(fromType: 'note' | 'task', fromId: string, content: 
 	for (const link of buildOutgoingLinks(fromType, fromId, content)) {
 		db.prepare(
 			'INSERT INTO object_links (id, from_type, from_id, to_type, to_id, label, raw_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-		).run(link.id, link.from_type, link.from_id, link.to_type, link.to_id, link.label, link.raw_text, link.created_at);
+		).run(
+			link.id,
+			link.from_type,
+			link.from_id,
+			link.to_type,
+			link.to_id,
+			link.label,
+			link.raw_text,
+			link.created_at
+		);
 	}
 }
 
 function getProjectById(projectId: string): Project | null {
-	return (getDb().prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as Project | undefined) ?? null;
+	return (
+		(getDb().prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as
+			Project | undefined) ?? null
+	);
 }
 
 function getProjectBySlug(slug: string): Project | null {
-	return (getDb().prepare('SELECT * FROM projects WHERE slug = ?').get(slug) as Project | undefined) ?? null;
+	return (
+		(getDb().prepare('SELECT * FROM projects WHERE slug = ?').get(slug) as Project | undefined) ??
+		null
+	);
 }
 
 function getNoteById(noteId: string): Note | null {
-	return (getDb().prepare('SELECT * FROM notes WHERE id = ?').get(noteId) as Note | undefined) ?? null;
+	return (
+		(getDb().prepare('SELECT * FROM notes WHERE id = ?').get(noteId) as Note | undefined) ?? null
+	);
 }
 
 function getMeetingById(meetingId: string): Meeting | null {
-	return (getDb().prepare('SELECT * FROM meetings WHERE id = ?').get(meetingId) as Meeting | undefined) ?? null;
+	return (
+		(getDb().prepare('SELECT * FROM meetings WHERE id = ?').get(meetingId) as
+			Meeting | undefined) ?? null
+	);
 }
 
 export function bootstrapWorkspace(): void {
 	if (bootstrapped) return;
+	recoverInterruptedRestore();
 	ensureWorkspaceScaffold();
 	getDb();
+	discoverWorkspace();
 	seedDefaults();
 	reindexWorkspace();
 	startWatcher();
@@ -228,7 +274,8 @@ export function bootstrapWorkspace(): void {
 function seedDefaults(): void {
 	const db = getDb();
 	const now = nowIso();
-	const quickWork = db.prepare('SELECT * FROM projects WHERE slug = ?').get('quick-work') as Project | undefined;
+	const quickWork = db.prepare('SELECT * FROM projects WHERE slug = ?').get('quick-work') as
+		Project | undefined;
 
 	if (!quickWork) {
 		const project = createProject({
@@ -241,6 +288,10 @@ function seedDefaults(): void {
 
 	const inbox = db.prepare("SELECT * FROM notes WHERE kind = 'inbox'").get() as Note | undefined;
 	if (!inbox) {
+		if (fileExists(getInboxPath()))
+			throw new Error(
+				'Existing inbox could not be indexed. Repair its Markdown frontmatter before restarting; the file has been preserved.'
+			);
 		db.prepare(
 			'INSERT INTO notes (id, project_id, kind, title, file_path, excerpt, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'
 		).run('nte_inbox', null, 'inbox', 'Inbox', getInboxPath(), '', now, now);
@@ -260,28 +311,48 @@ function seedDefaults(): void {
 	getOrCreateTodayDashboard();
 }
 
-function startWatcher(): void {
+export function startWatcher(): void {
 	if (watcher) return;
-
-	watcher = chokidar.watch(
-		[
-			path.join(getProjectsDir(), '**/*.md'),
-			path.join(getWorkspaceDir(), 'daily/**/*.md'),
-			path.join(getWorkspaceDir(), 'inbox/**/*.md')
-		],
-		{
-			ignoreInitial: true,
-			ignored: ['**/.app/**', '**/.*.swp', '**/*~']
-		}
-	);
-
-	watcher.on('change', (filePath) => {
+	watcher = chokidar.watch(getWorkspaceDir(), {
+		ignoreInitial: true,
+		ignored: (target, stats) =>
+			path
+				.relative(getWorkspaceDir(), target)
+				.split(path.sep)
+				.some((part) => part.startsWith('.')) ||
+			Boolean(stats?.isFile() && !target.endsWith('.md')),
+		awaitWriteFinish: { stabilityThreshold: 250, pollInterval: 100 }
+	});
+	watcher.on('all', (event, filePath) => {
+		if (!['add', 'change', 'unlink'].includes(event) || !filePath.endsWith('.md')) return;
 		try {
-			reindexFile(filePath);
+			if (event !== 'unlink') {
+				discoverFile(filePath);
+				reindexFile(filePath);
+			} else {
+				const note = getDb().prepare('SELECT id FROM notes WHERE file_path=?').get(filePath) as
+					{ id: string } | undefined;
+				if (note)
+					getDb()
+						.prepare("DELETE FROM search_fts WHERE object_type='note' AND object_id=?")
+						.run(note.id);
+			}
+			indexHealth.revision++;
+			indexHealth.lastIndexedAt = nowIso();
 		} catch (error) {
-			console.error('watcher change failed', error);
+			indexHealth.errors = [
+				...indexHealth.errors.slice(-19),
+				error instanceof Error ? error.message : 'File index failed'
+			];
 		}
 	});
+	watcher.on('error', () => {
+		indexHealth.errors.push('File watching stopped. Reindex or restart the workspace.');
+	});
+}
+export async function stopWatcher(): Promise<void> {
+	await watcher?.close();
+	watcher = null;
 }
 
 export function listActiveProjects(limit = 24): ProjectWithCounts[] {
@@ -325,7 +396,9 @@ export function createProject(input: {
 }): Project {
 	const db = getDb();
 	const existing = new Set(
-		(db.prepare('SELECT slug FROM projects').all() as Array<{ slug: string }>).map((row) => row.slug)
+		(db.prepare('SELECT slug FROM projects').all() as Array<{ slug: string }>).map(
+			(row) => row.slug
+		)
 	);
 	const slug = uniqueSlug(input.title, existing);
 	const project: Project = {
@@ -388,6 +461,7 @@ export function createProject(input: {
 			id: homeNote.id,
 			kind: 'project_home',
 			project: project.slug,
+			project_id: project.id,
 			title: project.title,
 			created_at: homeNote.created_at,
 			updated_at: homeNote.updated_at
@@ -396,43 +470,44 @@ export function createProject(input: {
 	);
 
 	reindexFile(homeNote.file_path);
-	upsertSearchRow('project', project.id, project.title, project.summary, project.title, project.updated_at, project.slug);
+	upsertSearchRow(
+		'project',
+		project.id,
+		project.title,
+		project.summary,
+		project.title,
+		project.updated_at,
+		project.slug
+	);
 	return project;
 }
 
-export function updateProject(id: string, patch: Partial<Pick<Project, 'title' | 'summary' | 'status' | 'kind'>>): Project {
+export function updateProject(
+	id: string,
+	patch: Partial<Pick<Project, 'title' | 'summary' | 'status' | 'kind'>>
+): Project {
 	const existing = getProjectById(id);
 	if (!existing) throw new Error('Project not found');
 	const db = getDb();
 	let slug = existing.slug;
 	const nextStatus = patch.status ?? existing.status;
+	if (existing.slug === 'quick-work' && ['archived', 'completed'].includes(nextStatus))
+		throw new Error(
+			'Quick Work stays available for tasks without a project. Archive its individual items instead.'
+		);
 
 	if (patch.title && patch.title !== existing.title) {
-		const allSlugs = new Set(
-			(db.prepare('SELECT slug FROM projects WHERE id != ?').all(id) as Array<{ slug: string }>).map((row) => row.slug)
-		);
-		slug = uniqueSlug(patch.title, allSlugs);
-		fs.renameSync(getProjectDir(existing.slug), getProjectDir(slug));
-		const notes = db.prepare('SELECT * FROM notes WHERE project_id = ?').all(id) as Note[];
-		for (const note of notes) {
-			const nextPath =
-				note.kind === 'project_home'
-					? getProjectHomePath(slug)
-					: note.kind === 'meeting'
-						? (() => {
-								const meeting = db.prepare('SELECT * FROM meetings WHERE note_id = ?').get(note.id) as Meeting;
-								return getMeetingPath(slug, meeting.meeting_date, toSlug(meeting.title));
-							})()
-						: getProjectNotePath(slug, note.kind as 'note' | 'doc' | 'decision', toSlug(patch.title === note.title ? patch.title : note.title));
-			if (note.file_path !== nextPath && fileExists(note.file_path)) {
-				fs.mkdirSync(path.dirname(nextPath), { recursive: true });
-				fs.renameSync(note.file_path, nextPath);
-			}
-			db.prepare('UPDATE notes SET file_path = ? WHERE id = ?').run(nextPath, note.id);
-			if (fileExists(nextPath)) {
-				const parsed = readManagedMarkdown(nextPath);
-				writeManagedMarkdown(nextPath, { ...parsed.data, project: slug, title: note.kind === 'project_home' ? patch.title ?? existing.title : parsed.data.title, updated_at: nowIso() }, parsed.body);
-			}
+		const home = db
+			.prepare("SELECT * FROM notes WHERE project_id=? AND kind='project_home'")
+			.get(id) as Note | undefined;
+		if (home && fileExists(home.file_path)) {
+			const parsed = readManagedMarkdown(home.file_path);
+			writeManagedMarkdown(
+				home.file_path,
+				{ ...parsed.data, title: patch.title, updated_at: nowIso() },
+				parsed.body
+			);
+			db.prepare('UPDATE notes SET title=? WHERE id=?').run(patch.title, home.id);
 		}
 	}
 
@@ -440,9 +515,10 @@ export function updateProject(id: string, patch: Partial<Pick<Project, 'title' |
 		patch.status === undefined
 			? existing.archived_at
 			: patch.status === 'archived'
-				? existing.archived_at ?? nowIso()
+				? (existing.archived_at ?? nowIso())
 				: null;
-	const sortPosition = nextStatus === existing.status ? existing.sort_position : nextProjectSortPosition(nextStatus);
+	const sortPosition =
+		nextStatus === existing.status ? existing.sort_position : nextProjectSortPosition(nextStatus);
 
 	const updated: Project = {
 		...existing,
@@ -469,35 +545,31 @@ export function updateProject(id: string, patch: Partial<Pick<Project, 'title' |
 		updated.archived_at,
 		updated.id
 	);
-	upsertSearchRow('project', updated.id, updated.title, updated.summary, updated.title, updated.updated_at, updated.slug);
+	upsertSearchRow(
+		'project',
+		updated.id,
+		updated.title,
+		updated.summary,
+		updated.title,
+		updated.updated_at,
+		updated.slug
+	);
+	getDb()
+		.prepare('UPDATE search_fts SET project_title=? WHERE project_slug=?')
+		.run(updated.title, updated.slug);
 	return updated;
-}
-
-export function reorderProjects(status: ProjectStatus, projectIds: string[]): void {
-	const currentIds = listProjects({ status }).map((project) => project.id);
-	if (currentIds.length !== projectIds.length) {
-		throw new Error('Project order is out of date. Refresh and try again.');
-	}
-
-	const allowedIds = new Set(currentIds);
-	if (new Set(projectIds).size !== projectIds.length || projectIds.some((projectId) => !allowedIds.has(projectId))) {
-		throw new Error('Project order payload is invalid.');
-	}
-
-	const db = getDb();
-	const applyOrder = db.transaction((ids: string[]) => {
-		for (const [index, projectId] of ids.entries()) {
-			db.prepare('UPDATE projects SET sort_position = ? WHERE id = ? AND status = ?').run(index, projectId, status);
-		}
-	});
-
-	applyOrder(projectIds);
 }
 
 export function archiveProject(id: string, archived: boolean): void {
 	const project = getProjectById(id);
 	if (!project) throw new Error('Project not found');
-	const nextStatus: ProjectStatus = archived ? 'archived' : project.status === 'archived' ? 'active' : project.status;
+	if (project.slug === 'quick-work' && archived)
+		throw new Error('Quick Work is the default project and cannot be archived');
+	const nextStatus: ProjectStatus = archived
+		? 'archived'
+		: project.status === 'archived'
+			? 'active'
+			: project.status;
 	getDb()
 		.prepare('UPDATE projects SET status = ?, archived_at = ?, updated_at = ? WHERE id = ?')
 		.run(nextStatus, archived ? nowIso() : null, nowIso(), id);
@@ -512,7 +584,9 @@ export function createNote(input: {
 	if (!project) throw new Error('Project not found');
 	const db = getDb();
 	const noteId = createId('nte');
-	const filePath = findAvailablePath(getProjectNotePath(project.slug, input.kind, toSlug(input.title)));
+	const filePath = findAvailablePath(
+		getProjectNotePath(project.slug, input.kind, toSlug(input.title))
+	);
 	const note: Note = {
 		id: noteId,
 		project_id: project.id,
@@ -526,13 +600,23 @@ export function createNote(input: {
 	};
 	db.prepare(
 		'INSERT INTO notes (id, project_id, kind, title, file_path, excerpt, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'
-	).run(note.id, note.project_id, note.kind, note.title, note.file_path, note.excerpt, note.created_at, note.updated_at);
+	).run(
+		note.id,
+		note.project_id,
+		note.kind,
+		note.title,
+		note.file_path,
+		note.excerpt,
+		note.created_at,
+		note.updated_at
+	);
 	writeManagedMarkdown(
 		note.file_path,
 		{
 			id: note.id,
 			kind: note.kind,
 			project: project.slug,
+			project_id: project.id,
 			title: note.title,
 			created_at: note.created_at,
 			updated_at: note.updated_at
@@ -543,48 +627,56 @@ export function createNote(input: {
 	return note;
 }
 
-export function updateNote(id: string, patch: Partial<Pick<Note, 'title'>>): Note {
+export function updateNote(id: string, patch: Partial<Pick<Note, 'title' | 'kind'>>): Note {
 	const note = getNoteById(id);
 	if (!note) throw new Error('Note not found');
 	const db = getDb();
 	const projectSlug = note.project_id ? projectSlugById(note.project_id) : null;
 	const nextTitle = patch.title ?? note.title;
 	let nextPath = note.file_path;
-	if (patch.title && projectSlug && ['note', 'doc', 'decision'].includes(note.kind)) {
-		nextPath = findAvailablePath(
-			getProjectNotePath(projectSlug, note.kind as 'note' | 'doc' | 'decision', toSlug(patch.title)),
-			note.file_path
-		);
-		if (nextPath !== note.file_path && fileExists(note.file_path)) {
-			fs.mkdirSync(path.dirname(nextPath), { recursive: true });
-			fs.renameSync(note.file_path, nextPath);
-		}
-	}
+
 	const updatedAt = nowIso();
-	db.prepare('UPDATE notes SET title = ?, file_path = ?, updated_at = ? WHERE id = ?').run(nextTitle, nextPath, updatedAt, id);
+	if (patch.kind && !['note', 'doc', 'decision'].includes(note.kind))
+		throw new Error('This document type cannot be changed');
+	db.prepare(
+		'UPDATE notes SET title = ?, kind = ?, file_path = ?, updated_at = ? WHERE id = ?'
+	).run(nextTitle, patch.kind ?? note.kind, nextPath, updatedAt, id);
 	if (fileExists(nextPath)) {
 		const parsed = readManagedMarkdown(nextPath);
-		writeManagedMarkdown(nextPath, { ...parsed.data, title: nextTitle, updated_at: updatedAt }, parsed.body);
+		writeManagedMarkdown(
+			nextPath,
+			{ ...parsed.data, title: nextTitle, kind: patch.kind ?? note.kind, updated_at: updatedAt },
+			parsed.body
+		);
 	}
 	reindexFile(nextPath);
 	return getNoteById(id)!;
 }
 
 export function archiveNote(id: string, archived: boolean): void {
-	getDb().prepare('UPDATE notes SET archived_at = ?, updated_at = ? WHERE id = ?').run(archived ? nowIso() : null, nowIso(), id);
+	getDb()
+		.prepare('UPDATE notes SET archived_at = ?, updated_at = ? WHERE id = ?')
+		.run(archived ? nowIso() : null, nowIso(), id);
+	getDb()
+		.prepare('UPDATE meetings SET archived_at=? WHERE note_id=?')
+		.run(archived ? nowIso() : null, id);
 }
 
-export function saveNoteContent(id: string, body: string): NoteDocument {
+export function saveNoteContent(id: string, body: string, expectedRevision?: string): NoteDocument {
 	const note = getNoteById(id);
 	if (!note) throw new Error('Note not found');
 	const parsed = fileExists(note.file_path) ? readManagedMarkdown(note.file_path) : null;
+	if (expectedRevision !== undefined && expectedRevision !== revision(parsed?.body ?? ''))
+		throw new ConflictError();
+	if (parsed) rememberVersion(id, parsed.body);
 	const updatedAt = nowIso();
 	writeManagedMarkdown(
 		note.file_path,
 		{
+			...parsed?.data,
 			id: note.id,
 			kind: note.kind,
-			project: note.project_id ? projectSlugById(note.project_id) ?? undefined : undefined,
+			project: note.project_id ? (projectSlugById(note.project_id) ?? undefined) : undefined,
 			title: note.title,
 			meeting_date: parsed?.data.meeting_date,
 			note_date: parsed?.data.note_date,
@@ -600,13 +692,20 @@ export function saveNoteContent(id: string, body: string): NoteDocument {
 	return getNoteDocument(id);
 }
 
-export function createMeeting(input: { projectId: string; title: string; meetingDate: string }): Meeting {
+export function createMeeting(input: {
+	projectId: string;
+	title: string;
+	meetingDate: string;
+}): Meeting {
+	dateOnly.parse(input.meetingDate);
 	const project = getProjectById(input.projectId);
 	if (!project) throw new Error('Project not found');
 	const db = getDb();
 	const noteId = createId('nte');
 	const meetingId = createId('mtg');
-	const filePath = findAvailablePath(getMeetingPath(project.slug, input.meetingDate, toSlug(input.title)));
+	const filePath = findAvailablePath(
+		getMeetingPath(project.slug, input.meetingDate, toSlug(input.title))
+	);
 	const createdAt = nowIso();
 	db.prepare(
 		'INSERT INTO notes (id, project_id, kind, title, file_path, excerpt, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'
@@ -618,8 +717,10 @@ export function createMeeting(input: { projectId: string; title: string; meeting
 		filePath,
 		{
 			id: noteId,
+			meeting_id: meetingId,
 			kind: 'meeting',
 			project: project.slug,
+			project_id: project.id,
 			title: input.title,
 			meeting_date: input.meetingDate,
 			created_at: createdAt,
@@ -631,7 +732,10 @@ export function createMeeting(input: { projectId: string; title: string; meeting
 	return getMeetingById(meetingId)!;
 }
 
-export function updateMeeting(id: string, patch: Partial<Pick<Meeting, 'title' | 'meeting_date'>>): Meeting {
+export function updateMeeting(
+	id: string,
+	patch: Partial<Pick<Meeting, 'title' | 'meeting_date'>>
+): Meeting {
 	const meeting = getMeetingById(id);
 	if (!meeting) throw new Error('Meeting not found');
 	const note = getNoteById(meeting.note_id);
@@ -641,32 +745,44 @@ export function updateMeeting(id: string, patch: Partial<Pick<Meeting, 'title' |
 
 	const nextTitle = patch.title ?? meeting.title;
 	const nextDate = patch.meeting_date ?? meeting.meeting_date;
-	const nextPath = findAvailablePath(getMeetingPath(projectSlug, nextDate, toSlug(nextTitle)), note.file_path);
-	if (nextPath !== note.file_path && fileExists(note.file_path)) {
-		fs.mkdirSync(path.dirname(nextPath), { recursive: true });
-		fs.renameSync(note.file_path, nextPath);
-	}
+	dateOnly.parse(nextDate);
+	const nextPath = note.file_path;
 	const updatedAt = nowIso();
 	getDb()
 		.prepare('UPDATE meetings SET title = ?, meeting_date = ?, updated_at = ? WHERE id = ?')
 		.run(nextTitle, nextDate, updatedAt, id);
-	getDb().prepare('UPDATE notes SET title = ?, file_path = ?, updated_at = ? WHERE id = ?').run(nextTitle, nextPath, updatedAt, note.id);
+	getDb()
+		.prepare('UPDATE notes SET title = ?, file_path = ?, updated_at = ? WHERE id = ?')
+		.run(nextTitle, nextPath, updatedAt, note.id);
 	if (fileExists(nextPath)) {
 		const parsed = readManagedMarkdown(nextPath);
-		writeManagedMarkdown(nextPath, { ...parsed.data, title: nextTitle, meeting_date: nextDate, updated_at: updatedAt }, parsed.body);
+		writeManagedMarkdown(
+			nextPath,
+			{ ...parsed.data, title: nextTitle, meeting_date: nextDate, updated_at: updatedAt },
+			parsed.body
+		);
 	}
 	reindexFile(nextPath);
 	return getMeetingById(id)!;
 }
 
 export function archiveMeeting(id: string, archived: boolean): void {
-	getDb().prepare('UPDATE meetings SET archived_at = ?, updated_at = ? WHERE id = ?').run(archived ? nowIso() : null, nowIso(), id);
+	getDb()
+		.prepare('UPDATE meetings SET archived_at = ?, updated_at = ? WHERE id = ?')
+		.run(archived ? nowIso() : null, nowIso(), id);
+	getDb()
+		.prepare('UPDATE notes SET archived_at=? WHERE id=(SELECT note_id FROM meetings WHERE id=?)')
+		.run(archived ? nowIso() : null, id);
 }
 
-export function saveMeetingContent(id: string, body: string): MeetingDocument {
+export function saveMeetingContent(
+	id: string,
+	body: string,
+	expectedRevision?: string
+): MeetingDocument {
 	const meeting = getMeetingById(id);
 	if (!meeting) throw new Error('Meeting not found');
-	saveNoteContent(meeting.note_id, body);
+	saveNoteContent(meeting.note_id, body, expectedRevision);
 	return getMeetingDocument(id);
 }
 
@@ -684,8 +800,18 @@ export function createTask(input: {
 }): Task {
 	const db = getDb();
 	const existing = db
-		.prepare('SELECT COALESCE(MAX(position), -1) AS max_position FROM tasks WHERE project_id = ? AND parent_task_id IS ?')
+		.prepare(
+			'SELECT COALESCE(MAX(position), -1) AS max_position FROM tasks WHERE project_id = ? AND parent_task_id IS ?'
+		)
 		.get(input.projectId, input.parentTaskId ?? null) as { max_position: number };
+	validateTaskRelations(
+		input.projectId,
+		input.parentTaskId,
+		input.sourceMeetingId,
+		input.sourceNoteId
+	);
+	if (input.scheduledFor) dateOnly.parse(input.scheduledFor);
+	if (input.dueAt) dateOnly.parse(input.dueAt);
 	const status = input.status ?? 'todo';
 	const task: Task = {
 		id: createId('tsk'),
@@ -700,6 +826,9 @@ export function createTask(input: {
 		scheduled_for: input.scheduledFor ?? null,
 		due_at: input.dueAt ?? null,
 		position: (existing.max_position ?? -1) + 1,
+		remind_at: null,
+		reminder_seen_at: null,
+		focused: 0,
 		created_at: nowIso(),
 		updated_at: nowIso(),
 		completed_at: status === 'done' ? nowIso() : null,
@@ -735,28 +864,59 @@ export function createTask(input: {
 
 function upsertTaskSearch(task: Task): void {
 	const project = getProjectById(task.project_id);
-	upsertSearchRow('task', task.id, task.title, task.description_md, project?.title ?? '', task.updated_at, project?.slug ?? null);
+	upsertSearchRow(
+		'task',
+		task.id,
+		task.title,
+		task.description_md,
+		project?.title ?? '',
+		task.updated_at,
+		project?.slug ?? null
+	);
 }
 
-export function updateTask(id: string, patch: Partial<Omit<Task, 'id' | 'created_at' | 'position' | 'project_id'>>): Task {
+export function updateTask(
+	id: string,
+	patch: Partial<Omit<Task, 'id' | 'created_at' | 'position'>>,
+	expectedUpdatedAt?: string
+): Task {
 	const current = getDb().prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Task | undefined;
 	if (!current) throw new Error('Task not found');
+	if (expectedUpdatedAt && current.updated_at !== expectedUpdatedAt) throw new ConflictError();
 	const status = patch.status ?? current.status;
 	const updated: Task = {
 		...current,
 		...patch,
 		status,
-		completed_at: status === 'done' ? current.completed_at ?? nowIso() : null,
+		completed_at: status === 'done' ? (current.completed_at ?? nowIso()) : null,
 		updated_at: nowIso()
 	};
+	validateTaskRelations(
+		updated.project_id,
+		updated.parent_task_id,
+		updated.source_meeting_id,
+		updated.source_note_id,
+		id
+	);
+	if (updated.scheduled_for) dateOnly.parse(updated.scheduled_for);
+	if (updated.due_at) dateOnly.parse(updated.due_at);
+	if (
+		updated.project_id !== current.project_id &&
+		getDb().prepare('SELECT id FROM tasks WHERE parent_task_id=?').get(id)
+	)
+		throw new Error('Move child tasks first');
 	getDb()
 		.prepare(
 			`UPDATE tasks
-			 SET parent_task_id = ?, source_meeting_id = ?, source_note_id = ?, title = ?, description_md = ?, status = ?, priority = ?,
+			 SET project_id = ?, remind_at = ?, reminder_seen_at = ?, focused = ?, parent_task_id = ?, source_meeting_id = ?, source_note_id = ?, title = ?, description_md = ?, status = ?, priority = ?,
 			     scheduled_for = ?, due_at = ?, updated_at = ?, completed_at = ?, archived_at = ?
 			 WHERE id = ?`
 		)
 		.run(
+			updated.project_id,
+			updated.remind_at,
+			updated.reminder_seen_at,
+			updated.focused,
 			updated.parent_task_id,
 			updated.source_meeting_id,
 			updated.source_note_id,
@@ -773,11 +933,14 @@ export function updateTask(id: string, patch: Partial<Omit<Task, 'id' | 'created
 		);
 	replaceObjectLinks('task', id, updated.description_md);
 	upsertTaskSearch(updated);
+	syncTaskCheckbox(updated);
 	return updated;
 }
 
 export function archiveTask(id: string, archived: boolean): void {
-	getDb().prepare('UPDATE tasks SET archived_at = ?, updated_at = ? WHERE id = ?').run(archived ? nowIso() : null, nowIso(), id);
+	getDb()
+		.prepare('UPDATE tasks SET archived_at = ?, updated_at = ? WHERE id = ?')
+		.run(archived ? nowIso() : null, nowIso(), id);
 }
 
 function buildTaskTree(tasks: Task[]): TaskTreeItem[] {
@@ -806,7 +969,9 @@ export function getProjectDashboard(slug: string): ProjectDashboard {
 	if (!project) throw new Error('Project not found');
 	const db = getDb();
 	const tasks = db
-		.prepare('SELECT * FROM tasks WHERE project_id = ? AND archived_at IS NULL ORDER BY position ASC, updated_at DESC')
+		.prepare(
+			'SELECT * FROM tasks WHERE project_id = ? AND archived_at IS NULL ORDER BY position ASC, updated_at DESC'
+		)
 		.all(project.id) as Task[];
 	const groupedStatuses: Record<TaskStatus, TaskTreeItem[]> = {
 		todo: [],
@@ -815,9 +980,7 @@ export function getProjectDashboard(slug: string): ProjectDashboard {
 		done: [],
 		cancelled: []
 	};
-	for (const status of Object.keys(groupedStatuses) as TaskStatus[]) {
-		groupedStatuses[status] = buildTaskTree(tasks.filter((task) => task.status === status));
-	}
+	for (const task of buildTaskTree(tasks)) groupedStatuses[task.status].push(task);
 
 	const meetings = db
 		.prepare(
@@ -826,8 +989,7 @@ export function getProjectDashboard(slug: string): ProjectDashboard {
 			 FROM meetings
 			 JOIN notes ON notes.id = meetings.note_id
 			 WHERE meetings.project_id = ? AND meetings.archived_at IS NULL
-			 ORDER BY meetings.meeting_date DESC
-			 LIMIT 8`
+			 ORDER BY meetings.meeting_date DESC`
 		)
 		.all(project.id) as Array<Meeting & { excerpt: string; task_count: number }>;
 
@@ -867,13 +1029,16 @@ export function getProjectDashboard(slug: string): ProjectDashboard {
 				updatedAt: note.updated_at,
 				href: `/projects/${project.slug}/notes/${note.id}`
 			})),
-			...tasks.slice(0, 4).map((task) => ({
-				type: 'task' as const,
-				id: task.id,
-				title: task.title,
-				updatedAt: task.updated_at,
-				href: `/projects/${project.slug}#task-${task.id}`
-			}))
+			...tasks
+				.toSorted((a, b) => b.updated_at.localeCompare(a.updated_at))
+				.slice(0, 10)
+				.map((task) => ({
+					type: 'task' as const,
+					id: task.id,
+					title: task.title,
+					updatedAt: task.updated_at,
+					href: `/projects/${project.slug}#task-${task.id}`
+				}))
 		]
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 			.slice(0, 10)
@@ -895,7 +1060,9 @@ export function getBacklinks(type: SearchObjectType, id: string): BacklinkItem[]
 					 JOIN projects ON projects.id = tasks.project_id
 					 WHERE tasks.id = ?`
 				)
-				.get(link.from_id) as { id: string; title: string; description_md: string; project_title: string; slug: string } | undefined;
+				.get(link.from_id) as
+				| { id: string; title: string; description_md: string; project_title: string; slug: string }
+				| undefined;
 			if (row) {
 				backlinks.push({
 					fromType: 'task',
@@ -918,7 +1085,14 @@ export function getBacklinks(type: SearchObjectType, id: string): BacklinkItem[]
 				 WHERE notes.id = ?`
 			)
 			.get(link.from_id) as
-			| { id: string; title: string; excerpt: string; kind: NoteKind; project_title: string | null; slug: string | null }
+			| {
+					id: string;
+					title: string;
+					excerpt: string;
+					kind: NoteKind;
+					project_title: string | null;
+					slug: string | null;
+			  }
 			| undefined;
 		if (!row) continue;
 		backlinks.push({
@@ -946,7 +1120,13 @@ export function getNoteDocument(noteId: string): NoteDocument {
 		body,
 		html: renderMarkdown(body),
 		backlinks: getBacklinks('note', note.id),
-		missing
+		relatedTasks: getDb()
+			.prepare(
+				'SELECT * FROM tasks WHERE source_note_id=? AND archived_at IS NULL ORDER BY updated_at DESC'
+			)
+			.all(note.id) as Task[],
+		missing,
+		revision: revision(body)
 	};
 }
 
@@ -966,18 +1146,23 @@ export function getMeetingDocument(meetingId: string): MeetingDocument {
 		html: renderMarkdown(body),
 		backlinks: getBacklinks('meeting', meeting.id),
 		relatedTasks: getDb()
-			.prepare('SELECT * FROM tasks WHERE source_meeting_id = ? AND archived_at IS NULL ORDER BY updated_at DESC')
+			.prepare(
+				'SELECT * FROM tasks WHERE source_meeting_id = ? AND archived_at IS NULL ORDER BY updated_at DESC'
+			)
 			.all(meeting.id) as Task[],
-		missing
+		missing,
+		revision: revision(body)
 	};
 }
 
 export function getInboxDocument(): NoteDocument {
-	const row = getDb().prepare("SELECT id FROM notes WHERE kind = 'inbox' LIMIT 1").get() as { id: string };
+	const row = getDb().prepare("SELECT id FROM notes WHERE kind = 'inbox' LIMIT 1").get() as {
+		id: string;
+	};
 	return getNoteDocument(row.id);
 }
 
-export function listNotesIndex(): NotesIndexItem[] {
+export function listNotesIndex(archived = false): NotesIndexItem[] {
 	const rows = getDb()
 		.prepare(
 			`SELECT notes.*, daily_notes.note_date AS daily_note_date,
@@ -988,7 +1173,7 @@ export function listNotesIndex(): NotesIndexItem[] {
 			 FROM notes
 			 LEFT JOIN daily_notes ON daily_notes.note_id = notes.id
 			 LEFT JOIN projects ON projects.id = notes.project_id
-			 WHERE notes.archived_at IS NULL
+			 WHERE notes.archived_at IS ${archived ? 'NOT NULL' : 'NULL'} AND (projects.archived_at IS NULL OR ${archived ? '1' : '0'})
 			 ORDER BY notes.updated_at DESC, notes.created_at DESC`
 		)
 		.all();
@@ -1017,29 +1202,6 @@ export function listNotesIndex(): NotesIndexItem[] {
 	});
 }
 
-function buildTodayShortcuts(snapshot: AppShellData['snapshot']): TodayShortcut[] {
-	return [
-		{
-			id: 'projects',
-			title: 'Projects',
-			href: '/projects',
-			description: `${snapshot.projectCount} projects and ${snapshot.openTaskCount} open tasks live in the project dashboards.`
-		},
-		{
-			id: 'inbox',
-			title: 'Inbox',
-			href: '/inbox',
-			description: 'Capture raw thinking first, then promote it into a project, meeting, or note once it deserves structure.'
-		},
-		{
-			id: 'search',
-			title: 'Search',
-			href: '/search',
-			description: `Search across ${snapshot.noteCount} notes and ${snapshot.meetingCount} meetings when you know the context is already somewhere in the workspace.`
-		}
-	];
-}
-
 export function getTodayTasks(): TodayTask[] {
 	const today = todayDate();
 	const db = getDb();
@@ -1050,7 +1212,8 @@ export function getTodayTasks(): TodayTask[] {
 			 JOIN projects ON projects.id = tasks.project_id
 			 WHERE tasks.archived_at IS NULL
 			   AND tasks.status NOT IN ('done', 'cancelled')
-			   AND (tasks.scheduled_for = ? OR tasks.due_at = ?)
+			   AND projects.archived_at IS NULL AND projects.status NOT IN ('archived','completed')
+			   AND (tasks.focused = 1 OR tasks.scheduled_for <= ? OR tasks.due_at <= ? OR tasks.status = 'in_progress')
 			 ORDER BY
 			 	CASE tasks.status
 			 		WHEN 'in_progress' THEN 0
@@ -1077,7 +1240,9 @@ export function getTodayTasks(): TodayTask[] {
 export function getYesterdayDailyNote(): { date: string; noteId: string } | null {
 	const current = todayDate();
 	const prev = getDb()
-		.prepare('SELECT note_date, note_id FROM daily_notes WHERE note_date < ? ORDER BY note_date DESC LIMIT 1')
+		.prepare(
+			'SELECT note_date, note_id FROM daily_notes WHERE note_date < ? ORDER BY note_date DESC LIMIT 1'
+		)
 		.get(current) as { note_date: string; note_id: string } | undefined;
 
 	if (!prev) return null;
@@ -1091,14 +1256,17 @@ export function getOrCreateTodayDashboard(): TodayDashboard {
 	return {
 		daily: getNoteDocument(dailyMeta.note_id),
 		dailyMeta,
-		shortcuts: buildTodayShortcuts(getWorkspaceSnapshot()),
+
 		todayTasks: getTodayTasks(),
 		yesterdayNote: getYesterdayDailyNote()
 	};
 }
 
 function getDailyNoteMetaByDate(noteDate: string): DailyNoteMeta | null {
-	return (getDb().prepare('SELECT * FROM daily_notes WHERE note_date = ?').get(noteDate) as DailyNoteMeta | undefined) ?? null;
+	return (
+		(getDb().prepare('SELECT * FROM daily_notes WHERE note_date = ?').get(noteDate) as
+			DailyNoteMeta | undefined) ?? null
+	);
 }
 
 function getOrCreateDailyNoteMeta(noteDate: string): DailyNoteMeta {
@@ -1110,16 +1278,18 @@ function getOrCreateDailyNoteMeta(noteDate: string): DailyNoteMeta {
 	const dailyId = createId('dly');
 	const createdAt = nowIso();
 	const filePath = getDailyNotePath(noteDate);
+	if (fileExists(filePath)) {
+		discoverFile(filePath);
+		const recovered = getDailyNoteMetaByDate(noteDate);
+		if (recovered) return recovered;
+		throw new Error('Existing daily note could not be indexed. The file has been preserved.');
+	}
 	db.prepare(
 		'INSERT INTO notes (id, project_id, kind, title, file_path, excerpt, created_at, updated_at, archived_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL)'
 	).run(noteId, 'daily', noteDate, filePath, '', createdAt, createdAt);
-	db.prepare('INSERT INTO daily_notes (id, note_id, note_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
-		dailyId,
-		noteId,
-		noteDate,
-		createdAt,
-		createdAt
-	);
+	db.prepare(
+		'INSERT INTO daily_notes (id, note_id, note_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+	).run(dailyId, noteId, noteDate, createdAt, createdAt);
 	writeManagedMarkdown(
 		filePath,
 		{
@@ -1133,10 +1303,19 @@ function getOrCreateDailyNoteMeta(noteDate: string): DailyNoteMeta {
 		defaultTemplate('daily', noteDate)
 	);
 	reindexFile(filePath);
-	return { id: dailyId, note_id: noteId, note_date: noteDate, created_at: createdAt, updated_at: createdAt };
+	return {
+		id: dailyId,
+		note_id: noteId,
+		note_date: noteDate,
+		created_at: createdAt,
+		updated_at: createdAt
+	};
 }
 
-export function getDailyNoteDocumentByDate(noteDate: string): { daily: NoteDocument; dailyMeta: DailyNoteMeta } {
+export function getDailyNoteDocumentByDate(noteDate: string): {
+	daily: NoteDocument;
+	dailyMeta: DailyNoteMeta;
+} {
 	const dailyMeta = getDailyNoteMetaByDate(noteDate);
 	if (!dailyMeta) throw new Error('Daily note not found');
 	return {
@@ -1145,44 +1324,35 @@ export function getDailyNoteDocumentByDate(noteDate: string): { daily: NoteDocum
 	};
 }
 
-export function searchWorkspace(query: string, filters?: { type?: SearchObjectType | 'all'; projectId?: string }): SearchResult[] {
-	if (!query.trim()) return [];
-	const db = getDb();
-	const ftsQuery = buildFtsQuery(query);
-	if (!ftsQuery) return [];
-	let rows: Omit<SearchResult, 'href'>[];
-	try {
-		rows = db
-			.prepare(
-				`SELECT *
-				 FROM search_fts
-				 WHERE search_fts MATCH ?
-				 ORDER BY rank, updated_at DESC
-				 LIMIT 30`
-			)
-			.all(ftsQuery) as Omit<SearchResult, 'href'>[];
-	} catch {
-		return [];
+export function searchWorkspace(
+	query: string,
+	filters?: { type?: SearchObjectType | 'all'; projectId?: string; archived?: boolean }
+): SearchResult[] {
+	const terms = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
+	if (!terms.length) return [];
+	const clauses = ['search_fts MATCH ?'];
+	const params: string[] = [terms.map((term) => `"${term}"*`).join(' ')];
+	if (filters?.type && filters.type !== 'all') {
+		clauses.push('object_type=?');
+		params.push(filters.type);
 	}
-	return rows
-		.filter((row) => {
-			if (filters?.type && filters.type !== 'all' && row.object_type !== filters.type) return false;
-			if (filters?.projectId) {
-				const project = row.project_slug ? getProjectBySlug(row.project_slug) : null;
-				if (project?.id !== filters.projectId) return false;
-			}
-			return true;
-		})
-		.map((row) => ({
-			...row,
-			href: resolveObjectHref(row.object_type, row.object_id)
-		}));
-}
-
-function buildFtsQuery(query: string): string {
-	return (query.match(/[A-Za-z0-9_]+/g) ?? [])
-		.map((term) => `"${term.replaceAll('"', '""')}"*`)
-		.join(' ');
+	if (filters?.projectId) {
+		clauses.push('project_slug=(SELECT slug FROM projects WHERE id=?)');
+		params.push(filters.projectId);
+	}
+	if (!filters?.archived)
+		clauses.push(`
+		(object_type!='project' OR object_id IN (SELECT id FROM projects WHERE archived_at IS NULL)) AND
+		(object_type!='task' OR object_id IN (SELECT id FROM tasks WHERE archived_at IS NULL)) AND
+		(object_type!='note' OR object_id IN (SELECT id FROM notes WHERE archived_at IS NULL)) AND
+		(object_type!='meeting' OR object_id IN (SELECT id FROM meetings WHERE archived_at IS NULL)) AND
+		(project_slug IS NULL OR project_slug IN (SELECT slug FROM projects WHERE archived_at IS NULL))`);
+	const rows = getDb()
+		.prepare(
+			`SELECT object_type,object_id,title,snippet(search_fts,3,'','','…',32) AS body,project_title,updated_at,project_slug FROM search_fts WHERE ${clauses.join(' AND ')} ORDER BY rank,updated_at DESC LIMIT 60`
+		)
+		.all(...params) as Omit<SearchResult, 'href'>[];
+	return rows.map((row) => ({ ...row, href: resolveObjectHref(row.object_type, row.object_id) }));
 }
 
 function upsertRecentItem(objectType: SearchObjectType, objectId: string): void {
@@ -1197,106 +1367,6 @@ export function touchRecentItem(objectType: SearchObjectType, objectId: string):
 	upsertRecentItem(objectType, objectId);
 }
 
-function getShellPulseCollections(snapshot: AppShellData['snapshot']): AppShellData['pulseCollections'] {
-	const db = getDb();
-	const projectCounts = getProjectStatusCounts();
-	const taskCountRows = db
-		.prepare(
-			`SELECT status, COUNT(*) AS count
-			 FROM tasks
-			 WHERE archived_at IS NULL AND status IN ('todo', 'in_progress', 'blocked')
-			 GROUP BY status`
-		)
-		.all() as Array<{ status: TaskStatus; count: number }>;
-	const taskCounts = {
-		todo: taskCountRows.find((row) => row.status === 'todo')?.count ?? 0,
-		in_progress: taskCountRows.find((row) => row.status === 'in_progress')?.count ?? 0,
-		blocked: taskCountRows.find((row) => row.status === 'blocked')?.count ?? 0
-	};
-
-	const projects = db
-		.prepare(
-			`SELECT id, slug, title, kind, status, summary, updated_at
-			 FROM projects
-			 WHERE archived_at IS NULL AND status IN ('active', 'on_hold')
-			 ORDER BY ${projectStatusSortCase()}, sort_position ASC, updated_at DESC`
-		)
-		.all() as Array<Pick<Project, 'id' | 'slug' | 'title' | 'kind' | 'status' | 'summary' | 'updated_at'>>;
-
-	const tasks = db
-		.prepare(
-			`SELECT tasks.id, tasks.title, tasks.status, tasks.priority, tasks.scheduled_for, tasks.due_at, tasks.updated_at,
-			        projects.slug AS project_slug, projects.title AS project_title
-			 FROM tasks
-			 JOIN projects ON projects.id = tasks.project_id
-			 WHERE tasks.archived_at IS NULL AND tasks.status IN ('todo', 'in_progress', 'blocked')
-			 ORDER BY
-			 	CASE tasks.status
-			 		WHEN 'in_progress' THEN 0
-			 		WHEN 'blocked' THEN 1
-			 		WHEN 'todo' THEN 2
-			 		ELSE 3
-			 	END,
-			 	CASE WHEN tasks.due_at IS NULL THEN 1 ELSE 0 END,
-			 	tasks.due_at ASC,
-			 	tasks.updated_at DESC`
-		)
-		.all() as Array<{
-			id: string;
-			title: string;
-			status: TaskStatus;
-			priority: TaskPriority;
-			scheduled_for: string | null;
-			due_at: string | null;
-			updated_at: string;
-			project_slug: string;
-			project_title: string;
-		}>;
-
-	return [
-		{
-			key: 'projects',
-			label: 'Projects',
-			description: 'Only active and on-hold projects live here so the pulse stays about current work.',
-			count: projectCounts.active,
-			countLabel: 'active',
-			summary: `${projectCounts.on_hold} on hold`,
-			columns: ['Project', 'Summary', 'State'],
-			emptyMessage: 'Projects appear here once you start creating durable work.',
-			rows: projects.map((project) => ({
-				id: project.id,
-				href: `/projects/${project.slug}`,
-				primary: project.title,
-				secondary: project.summary || `${labelFromSnakeCase(project.kind)} project`,
-				tertiary: `${labelFromSnakeCase(project.status)} / ${formatRelative(project.updated_at)}`
-			}))
-		},
-		{
-			key: 'tasks',
-			label: 'Open tasks',
-			description: 'Only todo, in-progress, and blocked tasks show up here.',
-			count: snapshot.openTaskCount,
-			countLabel: 'open',
-			summary: `${taskCounts.todo} todo / ${taskCounts.in_progress} in progress / ${taskCounts.blocked} blocked`,
-			columns: ['Task', 'Project', 'State'],
-			emptyMessage: 'Open tasks show up here as soon as they exist.',
-			rows: tasks.map((task) => ({
-				id: task.id,
-				href: `/projects/${task.project_slug}#task-${task.id}`,
-				primary: task.title,
-				secondary: task.project_title,
-				tertiary: `${labelFromSnakeCase(task.status)} / ${
-					task.due_at
-						? `due ${formatDate(task.due_at)}`
-						: task.scheduled_for
-							? `scheduled ${formatDate(task.scheduled_for)}`
-							: `${labelFromSnakeCase(task.priority)} priority`
-				}`
-			}))
-		}
-	];
-}
-
 export function getShellData(): AppShellData {
 	const db = getDb();
 	const snapshot = getWorkspaceSnapshot();
@@ -1305,8 +1375,7 @@ export function getShellData(): AppShellData {
 			`SELECT recent_items.*, search_fts.title, search_fts.project_slug
 			 FROM recent_items
 			 LEFT JOIN search_fts ON search_fts.object_type = recent_items.object_type AND search_fts.object_id = recent_items.object_id
-			 ORDER BY last_opened_at DESC
-			 LIMIT 8`
+			 ORDER BY last_opened_at DESC`
 		)
 		.all()
 		.map((row) => {
@@ -1325,18 +1394,53 @@ export function getShellData(): AppShellData {
 		activeProjects: listActiveProjects(100),
 		allProjects: listActiveProjects(200),
 		snapshot,
-		pulseCollections: getShellPulseCollections(snapshot),
+		captureCount: (
+			db.prepare('SELECT COUNT(*) AS n FROM captures WHERE processed_at IS NULL').get() as {
+				n: number;
+			}
+		).n,
+		reminders: getReminders(),
 		recentItems: recent,
 		commandPaletteItems: [
 			{ id: 'go-today', group: 'Navigate', label: 'Go to Today', href: '/today', action: null },
-			{ id: 'go-projects', group: 'Navigate', label: 'Go to Projects', href: '/projects', action: null },
+			{
+				id: 'go-projects',
+				group: 'Navigate',
+				label: 'Go to Projects',
+				href: '/projects',
+				action: null
+			},
 			{ id: 'go-notes', group: 'Navigate', label: 'Go to Notes', href: '/notes', action: null },
 			{ id: 'go-search', group: 'Navigate', label: 'Go to Search', href: '/search', action: null },
 			{ id: 'go-inbox', group: 'Navigate', label: 'Go to Inbox', href: '/inbox', action: null },
-			{ id: 'create-project', group: 'Create', label: 'Create Project', href: null, action: 'openCreateProject' },
-			{ id: 'create-task', group: 'Create', label: 'Create Task', href: null, action: 'openCreateTask' },
-			{ id: 'create-meeting', group: 'Create', label: 'Create Meeting', href: null, action: 'openCreateMeeting' },
-			{ id: 'create-note', group: 'Create', label: 'Create Note', href: null, action: 'openCreateNote' },
+			{
+				id: 'create-project',
+				group: 'Create',
+				label: 'Create Project',
+				href: null,
+				action: 'openCreateProject'
+			},
+			{
+				id: 'create-task',
+				group: 'Create',
+				label: 'Create Task',
+				href: null,
+				action: 'openCreateTask'
+			},
+			{
+				id: 'create-meeting',
+				group: 'Create',
+				label: 'Create Meeting',
+				href: null,
+				action: 'openCreateMeeting'
+			},
+			{
+				id: 'create-note',
+				group: 'Create',
+				label: 'Create Note',
+				href: null,
+				action: 'openCreateNote'
+			},
 			...recent.map((item) => ({
 				id: `recent-${item.object_type}-${item.object_id}`,
 				group: 'Recent',
@@ -1350,23 +1454,55 @@ export function getShellData(): AppShellData {
 
 export function reindexFile(filePath: string): void {
 	const db = getDb();
-	const note = db.prepare('SELECT * FROM notes WHERE file_path = ?').get(filePath) as Note | undefined;
+	const note = db.prepare('SELECT * FROM notes WHERE file_path = ?').get(filePath) as
+		Note | undefined;
 	if (!note || !fileExists(filePath)) return;
 	const parsed = readManagedMarkdown(filePath);
 	const body = parsed.body;
+	rememberVersion(note.id, body);
+	let fence = '';
+	for (const line of body.split('\n')) {
+		const marker = line.match(/^\s*(`{3,}|~{3,})/);
+		if (marker) {
+			if (!fence) fence = marker[1];
+			else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = '';
+			continue;
+		}
+		if (fence) continue;
+		const match = line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s+<!-- bp:(tsk_[a-f0-9]{24}) -->$/);
+		if (!match) continue;
+		const task = db
+			.prepare('SELECT * FROM tasks WHERE id=? AND source_note_id=?')
+			.get(match[3], note.id) as Task | undefined;
+		if (!task) continue;
+		const status = match[1].trim() ? 'done' : task.status === 'done' ? 'todo' : task.status;
+		if (task.title !== match[2] || task.status !== status) {
+			db.prepare('UPDATE tasks SET title=?,status=?,completed_at=?,updated_at=? WHERE id=?').run(
+				match[2],
+				status,
+				status === 'done' ? (task.completed_at ?? nowIso()) : null,
+				nowIso(),
+				task.id
+			);
+			upsertTaskSearch({ ...task, title: match[2], status });
+		}
+	}
 	const excerpt = excerptForBody(body);
 	db.prepare('UPDATE notes SET title = ?, excerpt = ?, updated_at = ? WHERE id = ?').run(
 		parsed.data.title || note.title,
 		excerpt,
-		parsed.data.updated_at || nowIso(),
+		fs.statSync(filePath).mtime.toISOString(),
 		note.id
 	);
 	replaceObjectLinks('note', note.id, body);
 
 	if (note.kind === 'meeting') {
-		const meeting = db.prepare('SELECT * FROM meetings WHERE note_id = ?').get(note.id) as Meeting | undefined;
+		const meeting = db.prepare('SELECT * FROM meetings WHERE note_id = ?').get(note.id) as
+			Meeting | undefined;
 		if (meeting) {
-			db.prepare('UPDATE meetings SET title = ?, meeting_date = ?, updated_at = ? WHERE id = ?').run(
+			db.prepare(
+				'UPDATE meetings SET title = ?, meeting_date = ?, updated_at = ? WHERE id = ?'
+			).run(
 				parsed.data.title || meeting.title,
 				parsed.data.meeting_date || meeting.meeting_date,
 				parsed.data.updated_at || nowIso(),
@@ -1397,19 +1533,44 @@ export function reindexFile(filePath: string): void {
 	}
 
 	if (note.kind === 'daily') {
-		upsertSearchRow('note', note.id, parsed.data.title || note.title, body, '', parsed.data.updated_at || note.updated_at, null);
+		upsertSearchRow(
+			'note',
+			note.id,
+			parsed.data.title || note.title,
+			body,
+			'',
+			parsed.data.updated_at || note.updated_at,
+			null
+		);
 	}
 	if (note.kind === 'inbox') {
-		upsertSearchRow('note', note.id, parsed.data.title || note.title, body, '', parsed.data.updated_at || note.updated_at, null);
+		upsertSearchRow(
+			'note',
+			note.id,
+			parsed.data.title || note.title,
+			body,
+			'',
+			parsed.data.updated_at || note.updated_at,
+			null
+		);
 	}
 }
 
 export function reindexWorkspace(): void {
+	discoverWorkspace();
 	const db = getDb();
 	db.prepare('DELETE FROM object_links').run();
 	db.prepare('DELETE FROM search_fts').run();
 	for (const project of db.prepare('SELECT * FROM projects').all() as Project[]) {
-		upsertSearchRow('project', project.id, project.title, project.summary, project.title, project.updated_at, project.slug);
+		upsertSearchRow(
+			'project',
+			project.id,
+			project.title,
+			project.summary,
+			project.title,
+			project.updated_at,
+			project.slug
+		);
 	}
 	for (const task of db.prepare('SELECT * FROM tasks').all() as Task[]) {
 		replaceObjectLinks('task', task.id, task.description_md);
@@ -1417,29 +1578,159 @@ export function reindexWorkspace(): void {
 	}
 	for (const note of db.prepare('SELECT * FROM notes').all() as Note[]) {
 		if (fileExists(note.file_path)) {
-			reindexFile(note.file_path);
+			try {
+				reindexFile(note.file_path);
+			} catch {
+				indexHealth.errors.push(
+					`Unable to index ${path.relative(getWorkspaceDir(), note.file_path)}`
+				);
+			}
 		}
 	}
 }
 
 export function extractTasksFromMeetingMarkdown(meetingId: string): Task[] {
 	const meeting = getMeetingDocument(meetingId);
+	return extractTasksFromNote(meeting.note.id, meeting.project.id, meetingId);
+}
+
+export function extractTasksFromNote(
+	noteId: string,
+	projectId: string,
+	meetingId?: string
+): Task[] {
+	const document = getNoteDocument(noteId);
 	const created: Task[] = [];
-	for (const line of meeting.body.split('\n')) {
-		const match = line.match(/^\s*-\s+\[\s?\]\s+(.+)$/);
-		if (!match) continue;
-		const title = match[1].trim();
-		const exists = getDb()
-			.prepare('SELECT id FROM tasks WHERE source_meeting_id = ? AND title = ?')
-			.get(meetingId, title) as { id: string } | undefined;
-		if (exists) continue;
-		created.push(
-			createTask({
-				projectId: meeting.project.id,
-				title,
-				sourceMeetingId: meetingId
-			})
-		);
-	}
+	let fenced = false;
+	const body = document.body
+		.split('\n')
+		.map((line) => {
+			if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+			if (fenced) return line;
+			const match = line.match(
+				/^(\s*[-*]\s+\[)([ xX])(\]\s+)(.+?)(?:\s*<!-- bp:(tsk_[a-f0-9]{24}) -->)?$/
+			);
+			if (!match) return line;
+			const title = match[4].trim();
+			if (!title) return line;
+			const linked = match[5]
+				? (getDb()
+						.prepare('SELECT * FROM tasks WHERE id=? AND source_note_id=?')
+						.get(match[5], noteId) as Task | undefined)
+				: undefined;
+			if (linked) {
+				// The marker carries identity; a checkbox edit updates the same task.
+				getDb()
+					.prepare('UPDATE tasks SET title=?,status=?,completed_at=?,updated_at=? WHERE id=?')
+					.run(
+						title,
+						match[2].trim() ? 'done' : linked.status === 'done' ? 'todo' : linked.status,
+						match[2].trim() ? (linked.completed_at ?? nowIso()) : null,
+						nowIso(),
+						linked.id
+					);
+				upsertTaskSearch({ ...linked, title, status: match[2].trim() ? 'done' : 'todo' });
+				return line;
+			}
+			const legacy = getDb()
+				.prepare(
+					'SELECT * FROM tasks WHERE source_meeting_id IS ? AND source_note_id IS NULL AND title=?'
+				)
+				.get(meetingId ?? null, title) as Task | undefined;
+			const task =
+				legacy && meetingId
+					? updateTask(legacy.id, { source_note_id: noteId })
+					: createTask({
+							projectId,
+							title,
+							status: match[2].trim() ? 'done' : 'todo',
+							sourceNoteId: noteId,
+							sourceMeetingId: meetingId
+						});
+			created.push(task);
+			return `${match[1]}${match[2]}${match[3]}${title} <!-- bp:${task.id} -->`;
+		})
+		.join('\n');
+	if (body !== document.body) saveNoteContent(noteId, body, document.revision);
 	return created;
+}
+
+function syncTaskCheckbox(task: Task): void {
+	if (!task.source_note_id) return;
+	const note = getNoteById(task.source_note_id);
+	if (!note || !fileExists(note.file_path)) return;
+	const parsed = readManagedMarkdown(note.file_path);
+	const body = parsed.body
+		.split('\n')
+		.map((line) =>
+			line.includes(`<!-- bp:${task.id} -->`)
+				? line.replace(
+						/^(\s*[-*]\s+\[)[ xX](\]\s+).*$/,
+						`$1${task.status === 'done' ? 'x' : ' '}$2${task.title} <!-- bp:${task.id} -->`
+					)
+				: line
+		)
+		.join('\n');
+	if (body !== parsed.body) saveNoteContent(note.id, body, revision(parsed.body));
+}
+
+function validateTaskRelations(
+	projectId: string,
+	parentId?: string | null,
+	meetingId?: string | null,
+	noteId?: string | null,
+	taskId?: string
+): void {
+	if (!getProjectById(projectId)) throw new Error('Project not found');
+	const seen = new Set<string>(taskId ? [taskId] : []);
+	let cursor = parentId;
+	while (cursor) {
+		if (seen.has(cursor)) throw new Error('A task cannot contain itself');
+		seen.add(cursor);
+		const parent = getDb()
+			.prepare('SELECT project_id,parent_task_id FROM tasks WHERE id=?')
+			.get(cursor) as Task | undefined;
+		if (!parent || parent.project_id !== projectId)
+			throw new Error('Parent task must belong to the same project');
+		cursor = parent.parent_task_id;
+	}
+	if (meetingId && getMeetingById(meetingId)?.project_id !== projectId)
+		throw new Error('Meeting must belong to the same project');
+	if (noteId) {
+		const note = getNoteById(noteId);
+		if (!note || (note.project_id && note.project_id !== projectId))
+			throw new Error('Source note must belong to this project or workspace');
+	}
+}
+
+function rememberVersion(noteId: string, body: string): void {
+	const db = getDb(),
+		hash = revision(body);
+	const latest = db
+		.prepare('SELECT revision FROM note_versions WHERE note_id=? ORDER BY id DESC LIMIT 1')
+		.get(noteId) as { revision: string } | undefined;
+	if (latest?.revision === hash) return;
+	db.prepare('INSERT INTO note_versions (note_id,body,revision,created_at) VALUES (?,?,?,?)').run(
+		noteId,
+		body,
+		hash,
+		nowIso()
+	);
+	db.prepare(
+		'DELETE FROM note_versions WHERE note_id=? AND id NOT IN (SELECT id FROM note_versions WHERE note_id=? ORDER BY id DESC LIMIT 50)'
+	).run(noteId, noteId);
+}
+export function getReminders(): TodayTask[] {
+	return getDb()
+		.prepare(
+			`SELECT tasks.*,projects.title AS projectTitle,projects.slug AS projectSlug FROM tasks JOIN projects ON projects.id=tasks.project_id WHERE tasks.archived_at IS NULL AND projects.archived_at IS NULL AND projects.status!='completed' AND tasks.status NOT IN ('done','cancelled') AND remind_at<=? AND reminder_seen_at IS NULL ORDER BY remind_at`
+		)
+		.all(nowIso()) as TodayTask[];
+}
+export function listTasks(archived = false): TodayTask[] {
+	return getDb()
+		.prepare(
+			`SELECT tasks.*,projects.title AS projectTitle,projects.slug AS projectSlug FROM tasks JOIN projects ON projects.id=tasks.project_id WHERE tasks.archived_at IS ${archived ? 'NOT NULL' : 'NULL'} AND projects.archived_at IS NULL ORDER BY tasks.focused DESC,CASE tasks.status WHEN 'in_progress' THEN 0 WHEN 'todo' THEN 1 WHEN 'blocked' THEN 2 ELSE 3 END,tasks.due_at IS NULL,tasks.due_at,tasks.position`
+		)
+		.all() as TodayTask[];
 }

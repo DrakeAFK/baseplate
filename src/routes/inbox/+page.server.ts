@@ -1,8 +1,7 @@
-import type { PageServerLoad } from './$types';
-import { getInboxDocument, touchRecentItem } from '$lib/server/services/workspace';
-
-export const load: PageServerLoad = async () => {
-	const document = getInboxDocument();
-	touchRecentItem('note', document.note.id);
-	return document;
-};
+import { getInboxDocument } from '$lib/server/services/workspace';
+import { listCaptures } from '$lib/server/services/capture';
+export const load = () => ({
+	document: getInboxDocument(),
+	captures: listCaptures(),
+	processed: listCaptures(true)
+});

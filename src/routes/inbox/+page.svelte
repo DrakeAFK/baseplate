@@ -1,76 +1,143 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
+	import { api } from '$lib/client/api';
+	import { formatRelative } from '$lib/utils/dates';
+	import Icon from '$lib/components/ui/Icon.svelte';
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
-	import { untrack } from 'svelte';
 	import type { PageData } from './$types';
-
 	let { data }: { data: PageData } = $props();
-	let document = $state(untrack(() => data));
-
-	$effect(() => {
-		document = data;
-	});
+	let processed = $state(false),
+		scratch = $state(false),
+		projectId = $state(''),
+		selected = $state<string[]>([]),
+		busy = $state(false),
+		error = $state('');
+	const entries = $derived(processed ? data.processed : data.captures);
+	async function process(ids: string[], action: string) {
+		busy = true;
+		error = '';
+		try {
+			for (const id of ids)
+				await api(`/api/captures/${id}`, { action, projectId: projectId || undefined });
+			selected = [];
+			await invalidateAll();
+		} catch (e) {
+			error = (e as Error).message;
+			await invalidateAll();
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
-<div class="bp-page">
-	<section class="bp-hero pb-4">
-		<div class="bp-toolbar">
-			<div>
-				<p class="bp-kicker">Inbox</p>
-				<h1 class="bp-page-title">Inbox</h1>
-			</div>
-			<span class="bp-pill">{document.backlinks.length} backlinks</span>
+<div class="page">
+	<header class="page-heading">
+		<div>
+			<p class="eyebrow">Capture now. Find a home later.</p>
+			<h1>Inbox</h1>
+			<p class="subtitle">Make space in your head without losing the thought.</p>
 		</div>
-	</section>
-
-	<div class="bp-page-grid">
-		<div class="grid gap-4">
-			<MarkdownEditor
-				value={document.body}
-				saveUrl={`/api/notes/${document.note.id}/content`}
-				previewHtml={document.html}
-				label="Inbox note"
-				onSaved={(payload) => {
-					if (payload && typeof payload === 'object' && 'document' in payload) {
-						document = payload.document as PageData;
-					}
-				}}
-			/>
-
-			<section class="bp-panel p-4">
-				<h2 class="bp-section-title">Backlinks</h2>
-				<div class="bp-list mt-4">
-					{#if document.backlinks.length}
-						{#each document.backlinks as backlink}
-							<a class="bp-list-card" href={backlink.href ?? '/inbox'}>
-								<p class="font-medium text-white">{backlink.title}</p>
-								<p class="mt-1 text-sm text-base-content/55">{backlink.projectTitle ?? backlink.fromType}</p>
-								{#if backlink.snippet}
-									<p class="mt-2 text-sm text-base-content/45">{backlink.snippet}</p>
-								{/if}
-							</a>
-						{/each}
-					{:else}
-						<p class="bp-empty">No backlinks.</p>
-					{/if}
-				</div>
-			</section>
+		<button
+			class="button primary"
+			onclick={() => window.dispatchEvent(new CustomEvent('bp:create'))}
+			><Icon name="plus" size={18} />Capture</button
+		>
+	</header>
+	<div class="filter-bar">
+		<div class="segmented">
+			<button
+				class:active={!processed}
+				onclick={() => {
+					processed = false;
+					selected = [];
+				}}>To sort <span>{data.captures.length}</span></button
+			><button
+				class:active={processed}
+				onclick={() => {
+					processed = true;
+					selected = [];
+				}}>Processed</button
+			>
 		</div>
-
-		<div class="grid content-start gap-4">
-			<section class="bp-panel p-4">
-				<p class="bp-kicker">Jump</p>
-				<div class="bp-list mt-4">
-					<a class="bp-list-card" href="/today">
-						<p class="font-medium text-white">Today</p>
-					</a>
-					<a class="bp-list-card" href="/projects">
-						<p class="font-medium text-white">Projects</p>
-					</a>
-					<a class="bp-list-card" href="/search">
-						<p class="font-medium text-white">Search</p>
-					</a>
-				</div>
-			</section>
-		</div>
+		<select bind:value={projectId} aria-label="Destination project"
+			><option value="">Send to Quick Work</option
+			>{#each page.data.shell.allProjects as project}<option value={project.id}
+					>Send to {project.title}</option
+				>{/each}</select
+		>
 	</div>
+	{#if error}<p class="error">{error}</p>{/if}{#if selected.length}<div class="bulk-bar">
+			<strong>{selected.length} selected</strong><button
+				class="button small"
+				onclick={() => process(selected, 'task')}
+				disabled={busy}>Make tasks</button
+			><button class="button small" onclick={() => process(selected, 'archive')} disabled={busy}
+				>Archive</button
+			>
+		</div>{/if}
+	<div class="capture-list">
+		{#each entries as entry}<article class="capture-card">
+				<div class="capture-top">
+					{#if !processed}<input
+							type="checkbox"
+							bind:group={selected}
+							value={entry.id}
+							aria-label={`Select ${entry.body.slice(0, 60)}`}
+						/>{/if}<small>{formatRelative(entry.created_at)}</small>{#if entry.result_href}<a
+							class="text-link"
+							href={entry.result_href}>Open saved item<Icon name="arrow" size={15} /></a
+						>{/if}
+				</div>
+				<p class="capture-body">{entry.body}</p>
+				<div class="capture-actions">
+					{#if processed}<button
+							class="button small"
+							onclick={() => process([entry.id], 'restore')}
+							disabled={busy}>Return to inbox</button
+						>{:else}<button
+							class="button small"
+							onclick={() => process([entry.id], 'task')}
+							disabled={busy}><Icon name="tasks" size={16} />Make task</button
+						><button
+							class="button small"
+							onclick={() => process([entry.id], 'note')}
+							disabled={busy}>Make note</button
+						><button
+							class="button small"
+							onclick={() => process([entry.id], 'decision')}
+							disabled={busy}>Keep as decision</button
+						><button
+							class="icon-button"
+							onclick={() => process([entry.id], 'archive')}
+							disabled={busy}
+							aria-label="Archive capture"><Icon name="archive" size={17} /></button
+						>{/if}
+				</div>
+			</article>{:else}<div class="empty roomy">
+				<Icon name="inbox" size={32} />
+				<h2>{processed ? 'Nothing processed yet.' : 'Nothing on your mind? Good.'}</h2>
+				<p>
+					{processed
+						? 'Captured items you organize or archive will appear here.'
+						: 'Capture ideas and follow-ups anywhere with the + button.'}
+				</p>
+			</div>{/each}
+	</div>
+	<section class="daily-section">
+		<button class="disclosure-heading" onclick={() => (scratch = !scratch)} aria-expanded={scratch}
+			><span
+				><Icon name="notes" size={18} /><strong>Scratchpad</strong><span class="muted"
+					>Your original freeform inbox</span
+				></span
+			><span>{scratch ? '−' : '+'}</span></button
+		>{#if scratch}<MarkdownEditor
+				value={data.document.body}
+				revision={data.document.revision}
+				noteId={data.document.note.id}
+				saveUrl={`/api/notes/${data.document.note.id}/content`}
+				previewHtml={data.document.html}
+				label="Inbox scratchpad"
+			/>{/if}
+	</section>
 </div>

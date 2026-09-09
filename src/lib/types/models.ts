@@ -69,6 +69,9 @@ export interface Task {
 	scheduled_for: string | null;
 	due_at: string | null;
 	position: number;
+	remind_at: string | null;
+	reminder_seen_at: string | null;
+	focused: number;
 	created_at: string;
 	updated_at: string;
 	completed_at: string | null;
@@ -113,12 +116,14 @@ export interface BacklinkItem {
 }
 
 export interface NoteDocument {
+	relatedTasks: Task[];
 	note: Note;
 	project: Project | null;
 	body: string;
 	html: string;
 	backlinks: BacklinkItem[];
 	missing: boolean;
+	revision: string;
 }
 
 export interface MeetingDocument {
@@ -130,6 +135,7 @@ export interface MeetingDocument {
 	backlinks: BacklinkItem[];
 	relatedTasks: Task[];
 	missing: boolean;
+	revision: string;
 }
 
 export interface ProjectDashboard {
@@ -148,13 +154,6 @@ export interface ProjectDashboard {
 	}>;
 }
 
-export interface TodayShortcut {
-	id: string;
-	title: string;
-	description: string;
-	href: string;
-}
-
 export interface TodayTask extends Task {
 	projectTitle: string;
 	projectSlug: string;
@@ -163,7 +162,7 @@ export interface TodayTask extends Task {
 export interface TodayDashboard {
 	daily: NoteDocument;
 	dailyMeta: DailyNoteMeta;
-	shortcuts: TodayShortcut[];
+
 	todayTasks: TodayTask[];
 	yesterdayNote: { date: string; noteId: string } | null;
 }
@@ -173,28 +172,6 @@ export interface NotesIndexItem {
 	project: Project | null;
 	dailyNoteDate: string | null;
 	href: string | null;
-}
-
-export type WorkspacePulseKey = 'projects' | 'tasks';
-
-export interface WorkspacePulseRow {
-	id: string;
-	href: string | null;
-	primary: string;
-	secondary: string;
-	tertiary: string;
-}
-
-export interface WorkspacePulseCollection {
-	key: WorkspacePulseKey;
-	label: string;
-	description: string;
-	count: number;
-	countLabel: string;
-	summary: string;
-	columns: [string, string, string];
-	emptyMessage: string;
-	rows: WorkspacePulseRow[];
 }
 
 export interface AppShellData {
@@ -207,7 +184,8 @@ export interface AppShellData {
 		noteCount: number;
 		meetingCount: number;
 	};
-	pulseCollections: WorkspacePulseCollection[];
+	captureCount: number;
+	reminders: TodayTask[];
 	recentItems: Array<{
 		object_type: SearchObjectType;
 		object_id: string;

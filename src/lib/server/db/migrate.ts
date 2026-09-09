@@ -86,15 +86,6 @@ export function migrate(db: Database.Database): void {
 			FOREIGN KEY (note_id) REFERENCES notes(id)
 		);
 
-		CREATE TABLE IF NOT EXISTS daily_focus (
-			daily_note_id TEXT NOT NULL,
-			project_id TEXT NOT NULL,
-			position INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (daily_note_id, project_id),
-			FOREIGN KEY (daily_note_id) REFERENCES daily_notes(id),
-			FOREIGN KEY (project_id) REFERENCES projects(id)
-		);
-
 		CREATE TABLE IF NOT EXISTS tasks (
 			id TEXT PRIMARY KEY,
 			project_id TEXT NOT NULL,
@@ -159,8 +150,24 @@ export function migrate(db: Database.Database): void {
 		CREATE INDEX IF NOT EXISTS idx_object_links_from ON object_links(from_type, from_id);
 	`);
 
+	db.exec(`
+		CREATE TABLE IF NOT EXISTS captures (id TEXT PRIMARY KEY, body TEXT NOT NULL, created_at TEXT NOT NULL, processed_at TEXT, result_href TEXT);
+		CREATE TABLE IF NOT EXISTS note_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, body TEXT NOT NULL, revision TEXT NOT NULL, created_at TEXT NOT NULL);
+		CREATE INDEX IF NOT EXISTS idx_note_versions ON note_versions(note_id, id DESC);
+		CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	`);
+	for (const [name, definition] of Object.entries({
+		remind_at: 'TEXT',
+		reminder_seen_at: 'TEXT',
+		focused: 'INTEGER NOT NULL DEFAULT 0'
+	})) {
+		if (!columnExists(db, 'tasks', name))
+			db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${definition}`);
+	}
+	db.pragma('user_version = 2');
+
 	if (!columnExists(db, 'projects', 'sort_position')) {
-		db.exec("ALTER TABLE projects ADD COLUMN sort_position INTEGER NOT NULL DEFAULT 0");
+		db.exec('ALTER TABLE projects ADD COLUMN sort_position INTEGER NOT NULL DEFAULT 0');
 		backfillProjectSortPositions(db);
 	}
 }

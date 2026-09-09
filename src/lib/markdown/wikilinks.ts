@@ -7,7 +7,8 @@ export interface WikiLinkMatch {
 	label: string | null;
 }
 
-const WIKILINK_REGEX = /\[\[(project|note|meeting|task)\/([a-z]{3}_[a-f0-9]{24})(?:\|([^\]]+))?\]\]/g;
+const WIKILINK_REGEX =
+	/\[\[(project|note|meeting|task)\/([a-z]{3}_[a-f0-9]{24})(?:\|([^\]]+))?\]\]/g;
 
 export function extractWikiLinks(content: string): WikiLinkMatch[] {
 	return Array.from(content.matchAll(WIKILINK_REGEX)).map((match) => ({

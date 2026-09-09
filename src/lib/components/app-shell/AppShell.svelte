@@ -1,571 +1,358 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import CommandPalette from '$lib/components/command-palette/CommandPalette.svelte';
-	import Logo from '$lib/assets/baseplate.svg';
-	import { todayDate } from '$lib/utils/dates';
-	import { slide } from 'svelte/transition';
+	import { onMount } from 'svelte';
 	import type { Snippet } from 'svelte';
-	import type { AppShellData, TaskPriority, TaskStatus, Project } from '$lib/types/models';
-
-	type Modal = 'project' | 'task' | 'meeting' | 'note';
-
+	import type { AppShellData, TodayTask } from '$lib/types/models';
+	import { todayDate } from '$lib/utils/dates';
+	import { api } from '$lib/client/api';
+	import Icon from '../ui/Icon.svelte';
+	import Modal from '../ui/Modal.svelte';
+	import CommandPalette from '../command-palette/CommandPalette.svelte';
 	let { shell, children }: { shell: AppShellData; children: Snippet } = $props();
-
-	let paletteOpen = $state(false);
-	let modal = $state<Modal | null>(null);
-	let mobileNavOpen = $state(false);
-	let error = $state('');
-
-	/* ── Collapsed state per project ── */
-	let collapsed = $state<Record<string, boolean>>({});
-
-	function toggleProject(id: string): void {
-		collapsed[id] = !collapsed[id];
-	}
-
-	/* ── Form state (reused from original) ── */
-	let projectTitle = $state('');
-	let projectKind = $state<'standard' | 'perpetual'>('standard');
-	let projectSummary = $state('');
-
-	let selectedProjectId = $state('');
-	let taskTitle = $state('');
-	let taskDescription = $state('');
-	let taskPriority = $state<TaskPriority>('medium');
-	let taskStatus = $state<TaskStatus>('todo');
-	let taskScheduledFor = $state('');
-	let taskDueAt = $state('');
-	let meetingTitle = $state('');
-	let meetingDate = $state(todayDate());
-	let noteTitle = $state('');
-	let noteKind = $state<'note' | 'doc' | 'decision'>('note');
-
-	/* ── Nav helpers ── */
-	const railItems = [
-		{ href: '/today', icon: 'T', label: 'Today' },
-		{ href: '/projects', icon: 'P', label: 'Projects' },
-		{ href: '/search', icon: '/', label: 'Search' },
-		{ href: '/notes', icon: 'N', label: 'Notes' },
-		{ href: '/inbox', icon: 'I', label: 'Inbox' },
-		{ href: '/settings', icon: 'S', label: 'Settings' }
+	let palette = $state(false),
+		menu = $state(false),
+		mode = $state(''),
+		title = $state(''),
+		body = $state(''),
+		projectId = $state(''),
+		kind = $state('note'),
+		date = $state(todayDate()),
+		busy = $state(false),
+		error = $state(''),
+		feedback = $state(''),
+		light = $state(false),
+		online = $state(true);
+	let reminders = $state<TodayTask[]>([]);
+	const nav = [
+		{ href: '/today', name: 'Today', icon: 'today' },
+		{ href: '/tasks', name: 'Work', icon: 'tasks' },
+		{ href: '/projects', name: 'Projects', icon: 'projects' },
+		{ href: '/notes', name: 'Notes', icon: 'notes' },
+		{ href: '/inbox', name: 'Inbox', icon: 'inbox' }
 	];
-
-	const currentPath = $derived(page.url.pathname);
-	const currentHash = $derived(page.url.hash);
-
-	function routeMatches(href: string): boolean {
-		return currentPath === href || currentPath.startsWith(`${href}/`);
+	const active = (href: string) =>
+		page.url.pathname === href || page.url.pathname.startsWith(`${href}/`);
+	const project = $derived(
+		shell.allProjects.find((p) => page.url.pathname.startsWith(`/projects/${p.slug}`))
+	);
+	function open(next = 'capture') {
+		mode = next;
+		error = '';
+		title = '';
+		body = '';
+		kind = 'note';
+		projectId = project?.id ?? '';
+		date = todayDate();
+		if (next === 'capture') body = localStorage.getItem('bp-capture-draft') ?? '';
 	}
-
-	function isProjectActive(slug: string): boolean {
-		return currentPath.startsWith(`/projects/${slug}`);
+	function theme() {
+		light = document.documentElement.dataset.theme !== 'light';
+		document.documentElement.dataset.theme = light ? 'light' : 'dark';
+		localStorage.setItem('bp-theme', light ? 'light' : 'dark');
 	}
-
-	/* ── Derive current page context for header ── */
-	const headerContext = $derived.by(() => {
-		const slug = currentPath.startsWith('/projects/') ? currentPath.split('/')[2] : null;
-		if (slug) {
-			const project = shell.allProjects.find((p: Project) => p.slug === slug);
-			if (project) {
-				const section = currentPath.split('/')[3];
-				const sub = section === 'meetings' ? 'Meetings' : section === 'notes' ? 'Notes' : '';
-				return { label: project.title, sub };
+	async function submit() {
+		busy = true;
+		error = '';
+		try {
+			if (mode === 'capture') {
+				await api('/api/captures', { body });
+				localStorage.removeItem('bp-capture-draft');
+				feedback = 'Captured. Organize it in Inbox when you’re ready.';
 			}
+			if (mode === 'project') {
+				const result = await api<{ project: { slug: string } }>('/api/projects', {
+					title,
+					kind: 'standard',
+					summary: body
+				});
+				await goto(`/projects/${result.project.slug}`);
+			}
+			if (mode === 'task') {
+				await api('/api/tasks', {
+					projectId: projectId || shell.allProjects.find((p) => p.slug === 'quick-work')?.id,
+					title,
+					description: body
+				});
+				feedback = 'Task created.';
+			}
+			if (mode === 'note') {
+				const result = await api<{ note: { id: string } }>('/api/notes', {
+					projectId: projectId || shell.allProjects.find((p) => p.slug === 'quick-work')?.id,
+					title,
+					kind
+				});
+				const target = shell.allProjects.find(
+					(p) => p.id === (projectId || shell.allProjects.find((p) => p.slug === 'quick-work')?.id)
+				);
+				await goto(`/projects/${target?.slug}/notes/${result.note.id}`);
+			}
+			if (mode === 'meeting') {
+				const result = await api<{ meeting: { id: string } }>('/api/meetings', {
+					projectId: projectId || shell.allProjects.find((p) => p.slug === 'quick-work')?.id,
+					title,
+					meetingDate: date
+				});
+				const target = shell.allProjects.find(
+					(p) => p.id === (projectId || shell.allProjects.find((p) => p.slug === 'quick-work')?.id)
+				);
+				await goto(`/projects/${target?.slug}/meetings/${result.meeting.id}`);
+			}
+			mode = '';
+			await invalidateAll();
+		} catch (e) {
+			error = online
+				? (e as Error).message
+				: 'You’re offline. Your capture is kept on this device; send it when you reconnect.';
+		} finally {
+			busy = false;
 		}
-		for (const item of railItems) {
-			if (routeMatches(item.href)) return { label: item.label, sub: '' };
+	}
+	function keys(e: KeyboardEvent) {
+		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+			e.preventDefault();
+			palette = !palette;
 		}
-		if (currentPath === '/projects') return { label: 'Projects', sub: '' };
-		if (currentPath === '/notes') return { label: 'Notes', sub: '' };
-		return { label: 'Workspace', sub: '' };
+		if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+			e.preventDefault();
+			open();
+		}
+	}
+	onMount(() => {
+		light = localStorage.getItem('bp-theme') === 'light';
+		online = navigator.onLine;
+		const network = () => (online = navigator.onLine);
+		window.addEventListener('online', network);
+		window.addEventListener('offline', network);
+		const create = (e: Event) => open((e as CustomEvent).detail || 'capture');
+		window.addEventListener('bp:create', create);
+		let revision = -1,
+			reminderSignature = JSON.stringify(shell.reminders),
+			stopped = false;
+		const refresh = async () => {
+			if (!navigator.onLine || mode || palette) return;
+			try {
+				const result = await api<{ revision: number; reminders: TodayTask[] }>('/api/health');
+				if (stopped) return;
+				reminders = result.reminders;
+				if (
+					localStorage.getItem('bp-notifications') === 'on' &&
+					'Notification' in window &&
+					Notification.permission === 'granted'
+				) {
+					for (const reminder of result.reminders) {
+						const key = `bp-alert:${reminder.id}:${reminder.remind_at}`;
+						if (!localStorage.getItem(key)) {
+							new Notification(reminder.title, { body: reminder.projectTitle, tag: reminder.id });
+							localStorage.setItem(key, 'shown');
+						}
+					}
+				}
+				const nextReminders = JSON.stringify(result.reminders);
+				if (!document.hidden) {
+					if (
+						(revision !== -1 && revision !== result.revision) ||
+						reminderSignature !== nextReminders
+					)
+						await invalidateAll();
+					revision = result.revision;
+					reminderSignature = nextReminders;
+				}
+			} catch {
+				/* Retry on next interval; editor keeps drafts. */
+			}
+		};
+		void refresh();
+		const timer = setInterval(refresh, 15_000);
+		return () => {
+			stopped = true;
+			clearInterval(timer);
+			window.removeEventListener('online', network);
+			window.removeEventListener('offline', network);
+			window.removeEventListener('bp:create', create);
+		};
 	});
-
-	/* ── Project context for forms ── */
-	function currentProjectId(): string {
-		const slug = currentPath.startsWith('/projects/') ? currentPath.split('/')[2] : null;
-		return shell.allProjects.find((p: Project) => p.slug === slug)?.id ?? shell.allProjects[0]?.id ?? '';
-	}
-
-	function resetProjectForm(): void {
-		projectTitle = '';
-		projectKind = 'standard';
-		projectSummary = '';
-	}
-	function resetTaskForm(): void {
-		selectedProjectId = currentProjectId();
-		taskTitle = '';
-		taskDescription = '';
-		taskPriority = 'medium';
-		taskStatus = 'todo';
-		taskScheduledFor = '';
-		taskDueAt = '';
-	}
-	function resetMeetingForm(): void {
-		selectedProjectId = currentProjectId();
-		meetingTitle = '';
-		meetingDate = todayDate();
-	}
-	function resetNoteForm(): void {
-		selectedProjectId = currentProjectId();
-		noteTitle = '';
-		noteKind = 'note';
-	}
-
-	function closeModal(): void {
-		modal = null;
-		error = '';
-	}
-
-	function openModal(next: Modal, forProjectId?: string): void {
-		error = '';
-		if (next === 'project') resetProjectForm();
-		if (next === 'task') { resetTaskForm(); if (forProjectId) selectedProjectId = forProjectId; }
-		if (next === 'meeting') { resetMeetingForm(); if (forProjectId) selectedProjectId = forProjectId; }
-		if (next === 'note') { resetNoteForm(); if (forProjectId) selectedProjectId = forProjectId; }
-		modal = next;
-	}
-
-	function openAction(action: string): void {
-		if (action === 'openCreateProject') openModal('project');
-		if (action === 'openCreateTask') openModal('task');
-		if (action === 'openCreateMeeting') openModal('meeting');
-		if (action === 'openCreateNote') openModal('note');
-	}
-
 	$effect(() => {
-		if (!selectedProjectId) selectedProjectId = currentProjectId();
+		reminders = shell.reminders;
 	});
-
 	$effect(() => {
-		// Close mobile nav on route change
-		const _current = page.url.pathname;
-		mobileNavOpen = false;
+		page.url.pathname;
+		menu = false;
 	});
-
-	/* ── API submissions (unchanged logic) ── */
-	async function submitProject(): Promise<void> {
-		const response = await fetch('/api/projects', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ title: projectTitle, kind: projectKind, summary: projectSummary })
-		});
-		const payload = await response.json();
-		if (!response.ok) { error = payload.error ?? 'Unable to create project'; return; }
-		closeModal();
-		resetProjectForm();
-		await goto(`/projects/${payload.project.slug}`);
-	}
-
-	async function submitTask(): Promise<void> {
-		const response = await fetch('/api/tasks', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				projectId: selectedProjectId,
-				title: taskTitle,
-				description: taskDescription,
-				priority: taskPriority,
-				status: taskStatus,
-				scheduledFor: taskScheduledFor || null,
-				dueAt: taskDueAt || null
-			})
-		});
-		const payload = await response.json().catch(() => null);
-		if (!response.ok) { error = payload?.error ?? 'Unable to create task'; return; }
-		closeModal();
-		resetTaskForm();
-		await invalidateAll();
-	}
-
-	async function submitMeeting(): Promise<void> {
-		const response = await fetch('/api/meetings', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ projectId: selectedProjectId, title: meetingTitle, meetingDate })
-		});
-		const payload = await response.json();
-		if (!response.ok) { error = payload.error ?? 'Unable to create meeting'; return; }
-		const project = shell.allProjects.find((p: Project) => p.id === selectedProjectId);
-		closeModal();
-		resetMeetingForm();
-		await goto(`/projects/${project?.slug}/meetings/${payload.meeting.id}`);
-	}
-
-	async function submitNote(): Promise<void> {
-		const response = await fetch('/api/notes', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ projectId: selectedProjectId, title: noteTitle, kind: noteKind })
-		});
-		const payload = await response.json();
-		if (!response.ok) { error = payload.error ?? 'Unable to create note'; return; }
-		const project = shell.allProjects.find((p: Project) => p.id === selectedProjectId);
-		closeModal();
-		resetNoteForm();
-		await goto(`/projects/${project?.slug}/notes/${payload.note.id}`);
-	}
-
-	function keyHandler(event: KeyboardEvent): void {
-		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			paletteOpen = !paletteOpen;
-		}
-		if (event.key === 'Escape') {
-			paletteOpen = false;
-			closeModal();
-		}
-	}
 </script>
 
-<svelte:window onkeydown={keyHandler} />
-
-<div class="bp-shell" class:is-mobile-nav-open={mobileNavOpen}>
-	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="bp-mobile-overlay" onclick={() => (mobileNavOpen = false)}></div>
-
-	<!-- ═══ Rail ═══ -->
-	<nav class="bp-rail" aria-label="Main navigation">
-		<a class="bp-rail-logo" href="/today" title="baseplate.">
-			<img src={Logo} alt="Baseplate" />
-		</a>
-
-		<div class="bp-rail-divider"></div>
-
-		{#each railItems as item}
-			<a
-				class={`bp-rail-icon ${routeMatches(item.href) ? 'is-active' : ''}`}
-				href={item.href}
-				title={item.label}
-				aria-current={routeMatches(item.href) ? 'page' : undefined}
-			>
-				{item.icon}
-			</a>
-		{/each}
-
-		<div class="bp-rail-spacer"></div>
-
-		<button
-			class="bp-rail-icon"
-			title="Command palette"
-			onclick={() => (paletteOpen = true)}
+<svelte:window onkeydown={keys} />
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app-shell">
+	<aside class:open={menu} class="sidebar">
+		<a class="brand" href="/today"
+			><span class="brand-mark">b.</span><span
+				>baseplate<span class="brand-caption">A place for your work</span></span
+			></a
 		>
-			K
-		</button>
-	</nav>
-
-	<!-- ═══ Channel Panel ═══ -->
-	<aside class="bp-channels" data-sveltekit-preload-data="off">
-		<div class="bp-channels-header">
-			<div class="bp-channels-title-row">
-				<h2>baseplate</h2>
-				<button
-					class="bp-channel-group-action"
-					title="New project"
+		<button class="search-trigger" onclick={() => (palette = true)}
+			><Icon name="search" size={18} /><span>Find anything</span><kbd>⌘ K</kbd></button
+		>
+		<nav aria-label="Main navigation">
+			{#each nav as item}<a
+					class:active={active(item.href)}
+					href={item.href}
+					aria-current={active(item.href) ? 'page' : undefined}
+					><Icon name={item.icon} /><span>{item.name}</span
+					>{#if item.name === 'Inbox' && shell.captureCount}<span class="nav-count"
+							>{shell.captureCount}</span
+						>{/if}</a
+				>{/each}
+		</nav>
+		<div class="sidebar-projects">
+			<div class="section-eyebrow">
+				Active projects<button
+					class="icon-button small"
 					aria-label="New project"
-					onclick={() => openModal('project')}
+					onclick={() => open('project')}><Icon name="plus" size={16} /></button
 				>
-					+
-				</button>
 			</div>
-			<div class="bp-shell-snapshot" aria-label="Workspace snapshot">
-				<div class="bp-shell-stat">
-					<strong>{shell.snapshot.projectCount}</strong>
-					<span>proj</span>
-				</div>
-				<div class="bp-shell-stat">
-					<strong>{shell.snapshot.openTaskCount}</strong>
-					<span>open</span>
-				</div>
-				<div class="bp-shell-stat">
-					<strong>{shell.snapshot.noteCount}</strong>
-					<span>notes</span>
-				</div>
-				<div class="bp-shell-stat">
-					<strong>{shell.snapshot.meetingCount}</strong>
-					<span>mtgs</span>
-				</div>
-			</div>
+			{#each shell.activeProjects.filter((p) => p.status === 'active').slice(0, 8) as p}<a
+					class:current={project?.id === p.id}
+					href={`/projects/${p.slug}`}><span class="project-dot"></span><span>{p.title}</span></a
+				>{/each}
 		</div>
-
-		<div class="bp-channels-body">
-			<!-- Search trigger -->
-			<div class="bp-channel-meta">
-				<button class="bp-channel-search" onclick={() => (paletteOpen = true)}>
-					<span>/</span>
-					<span>Search / jump</span>
-					<kbd class="kbd kbd-xs">K</kbd>
-				</button>
+		<div class="sidebar-bottom">
+			<button class="button primary" onclick={() => open()}
+				><Icon name="plus" size={18} />Quick capture</button
+			>
+			<div class="sidebar-utilities">
+				<a href="/settings"><Icon name="settings" size={17} />Settings</a><button
+					class="icon-button"
+					onclick={theme}
+					aria-label={light ? 'Use dark mode' : 'Use light mode'}
+					><Icon name={light ? 'moon' : 'today'} size={18} /></button
+				>
 			</div>
-
-			<!-- Meta nav items -->
-			<div class="bp-channel-meta">
-				<a class={`bp-channel-meta-item ${routeMatches('/today') ? 'is-active' : ''}`} href="/today">
-					<span class="bp-channel-icon">T</span>
-					<span>Today</span>
-				</a>
-				<a class={`bp-channel-meta-item ${currentPath === '/projects' ? 'is-active' : ''}`} href="/projects">
-					<span class="bp-channel-icon">P</span>
-					<span>Projects</span>
-				</a>
-				<a class={`bp-channel-meta-item ${routeMatches('/notes') && !currentPath.startsWith('/projects') ? 'is-active' : ''}`} href="/notes">
-					<span class="bp-channel-icon">N</span>
-					<span>All Notes</span>
-				</a>
-				<a class={`bp-channel-meta-item ${routeMatches('/inbox') ? 'is-active' : ''}`} href="/inbox">
-					<span class="bp-channel-icon">I</span>
-					<span>Inbox</span>
-				</a>
-			</div>
-
-			<div class="bp-channel-divider"></div>
-
-			<!-- Project groups -->
-			{#each shell.activeProjects as project (project.id)}
-				<div class="bp-channel-group">
-					<!-- svelte-ignore a11y_click_events_have_key_events -->
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
-					<div
-						class="bp-channel-group-header"
-						onclick={() => toggleProject(project.id)}
-					>
-						<span class={`bp-chevron ${collapsed[project.id] ? 'is-collapsed' : ''}`}>v</span>
-						<span class="bp-channel-group-title">{project.title}</span>
-						<span class="bp-group-actions">
-							<button
-								class="bp-channel-group-action"
-								title="Add task"
-								aria-label={`Add task to ${project.title}`}
-								onclick={(e) => { e.stopPropagation(); openModal('task', project.id); }}
-							>+</button>
-						</span>
-					</div>
-
-					{#if !collapsed[project.id]}
-						<div class="bp-channel-group-items" transition:slide={{ duration: 180 }}>
-							<a
-								class={`bp-channel-item ${isProjectActive(project.slug) && !currentPath.includes('/notes/') && !currentPath.includes('/meetings/') ? 'is-active' : ''}`}
-								href={`/projects/${project.slug}`}
-							>
-								<span class="bp-channel-icon">#</span>
-								<span>Overview</span>
-								{#if project.openTaskCount > 0}
-									<span class="bp-channel-count">{project.openTaskCount}</span>
-								{/if}
-							</a>
-							<a
-								class={`bp-channel-item ${isProjectActive(project.slug) && (currentPath.includes('/notes/') || currentHash === '#notes') ? 'is-active' : ''}`}
-								href={`/projects/${project.slug}#notes`}
-							>
-								<span class="bp-channel-icon">n</span>
-								<span>Notes</span>
-								{#if project.noteCount > 0}
-									<span class="bp-channel-count">{project.noteCount}</span>
-								{/if}
-							</a>
-							<a
-								class={`bp-channel-item ${isProjectActive(project.slug) && (currentPath.includes('/meetings/') || currentHash === '#meetings') ? 'is-active' : ''}`}
-								href={`/projects/${project.slug}#meetings`}
-							>
-								<span class="bp-channel-icon">m</span>
-								<span>Meetings</span>
-								{#if project.meetingCount > 0}
-									<span class="bp-channel-count">{project.meetingCount}</span>
-								{/if}
-							</a>
-						</div>
-					{/if}
-				</div>
-			{/each}
-
-			{#if !shell.activeProjects.length}
-				<div class="bp-channel-meta">
-					<p class="bp-empty">
-						No active projects yet. Create one to get started.
-					</p>
-				</div>
-			{/if}
-		</div>
-
-		<div class="bp-channels-footer">
-			<div class="grid grid-cols-3 gap-2">
-				<button class="btn btn-ghost btn-sm" onclick={() => openModal('task')}>Task</button>
-				<button class="btn btn-ghost btn-sm" onclick={() => openModal('note')}>Note</button>
-				<button class="btn btn-ghost btn-sm" onclick={() => openModal('meeting')}>Meet</button>
-			</div>
-			<button class="btn btn-primary btn-sm w-full" onclick={() => openModal('project')}>Project</button>
 		</div>
 	</aside>
-
-	<!-- ═══ Main Content ═══ -->
-	<div class="bp-main">
-		<header class="bp-main-header">
-			<div class="bp-main-header-title">
-				<button
-					class="bp-mobile-toggle btn btn-ghost btn-sm px-1 md:hidden"
-					onclick={() => (mobileNavOpen = !mobileNavOpen)}
-					aria-label="Toggle navigation"
-				>
-					{mobileNavOpen ? 'Close' : 'Menu'}
-				</button>
-				{#if headerContext.sub}
-					<span class="bp-breadcrumb">{headerContext.label} /</span>
-					<h2>{headerContext.sub}</h2>
-				{:else}
-					<h2>{headerContext.label}</h2>
-				{/if}
+	<div class="workspace-main">
+		<header class="topbar">
+			<div class="breadcrumb">
+				{#if project}<a href="/projects">Projects</a><span>/</span><a
+						href={`/projects/${project.slug}`}>{project.title}</a
+					>{:else}<span>Workspace</span><span>/</span><strong
+						>{nav.find((n) => active(n.href))?.name ??
+							(active('/settings') ? 'Settings' : 'Search')}</strong
+					>{/if}
 			</div>
-			<div class="bp-main-header-actions">
-				<button class="btn btn-ghost btn-sm" onclick={() => (paletteOpen = true)}>/</button>
-				<button class="btn btn-ghost btn-sm" onclick={() => openModal('task')}>Task</button>
-				<button class="btn btn-ghost btn-sm" onclick={() => openModal('meeting')}>Meeting</button>
-				<button class="btn btn-primary btn-sm" onclick={() => openModal('note')}>Note</button>
+			<div class="topbar-actions">
+				{#if !online}<span class="badge warning">Offline · drafts kept locally</span>{/if}<button
+					class="icon-button mobile-search"
+					onclick={() => (palette = true)}
+					aria-label="Search"><Icon name="search" /></button
+				><button class="button small" onclick={() => open('note')}
+					><Icon name="plus" size={16} />New note</button
+				>
 			</div>
 		</header>
-
-		<main class="bp-main-body">
-			{@render children()}
+		<main id="main" tabindex="-1">
+			{#if feedback}<div class="notice success" role="status">
+					{feedback}<button
+						class="icon-button small"
+						aria-label="Dismiss message"
+						onclick={() => (feedback = '')}><Icon name="close" size={16} /></button
+					>
+				</div>{/if}{#if reminders.length}<div class="reminder-banner">
+					<Icon name="clock" /><a href="/today"
+						>{reminders.length} reminder{reminders.length === 1 ? '' : 's'} waiting</a
+					>
+				</div>{/if}{@render children()}
 		</main>
 	</div>
 </div>
-
-<!-- ═══ Command Palette ═══ -->
-<CommandPalette open={paletteOpen} items={shell.commandPaletteItems} onClose={() => (paletteOpen = false)} onAction={openAction} />
-
-<!-- ═══ Quick-Create Modal ═══ -->
-{#if modal}
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div
-		class="fixed inset-0 z-40 bg-[rgba(1,4,9,0.78)] p-4 backdrop-blur-sm"
-		role="button"
-		tabindex="0"
-		onclick={closeModal}
-		onkeydown={(event) => event.key === 'Escape' && closeModal()}
+<nav class="mobile-nav" aria-label="Mobile navigation">
+	<a href="/today" class:active={active('/today')}><Icon name="today" /><span>Today</span></a><a
+		href="/tasks"
+		class:active={active('/tasks')}><Icon name="tasks" /><span>Work</span></a
+	><button class="capture-fab" onclick={() => open()} aria-label="Quick capture"
+		><Icon name="plus" size={25} /></button
+	><a href="/projects" class:active={active('/projects')}
+		><Icon name="projects" /><span>Projects</span></a
+	><button class:active={menu} onclick={() => (menu = !menu)} aria-expanded={menu}
+		><Icon name={menu ? 'close' : 'menu'} /><span>More</span></button
 	>
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<div class="bp-panel mx-auto mt-8 max-w-2xl p-5" role="presentation" onclick={(event) => event.stopPropagation()}>
-			<div class="bp-toolbar">
-				<div>
-					<p class="bp-kicker">Quick create</p>
-					<h2 class="mt-2 text-[1.15rem] font-semibold text-white">
-						{modal === 'project' ? 'Create project' : modal === 'task' ? 'Create task' : modal === 'meeting' ? 'Create meeting' : 'Create note'}
-					</h2>
-				</div>
-				<button type="button" class="btn btn-ghost btn-sm" onclick={closeModal}>Esc</button>
+</nav>
+<CommandPalette
+	open={palette}
+	items={shell.commandPaletteItems}
+	onClose={() => (palette = false)}
+	onAction={(action) =>
+		open(
+			action === 'openCreateProject'
+				? 'project'
+				: action === 'openCreateTask'
+					? 'task'
+					: action === 'openCreateMeeting'
+						? 'meeting'
+						: 'note'
+		)}
+/>
+{#if mode}<Modal
+		title={mode === 'capture' ? 'Get it out of your head' : `New ${mode}`}
+		onClose={() => {
+			if (!busy) mode = '';
+		}}
+		><form
+			onsubmit={(e) => {
+				e.preventDefault();
+				void submit();
+			}}
+			class="form-stack"
+		>
+			{#if mode === 'capture'}<p class="muted">
+					An idea, a follow-up, something to figure out. Organize it later.
+				</p>
+				<label
+					>Your capture<textarea
+						rows="5"
+						bind:value={body}
+						oninput={() => localStorage.setItem('bp-capture-draft', body)}
+						placeholder="What’s on your mind?"
+						required></textarea></label
+				>{:else}<label
+					>{mode === 'project' ? 'Project name' : 'Title'}<input
+						bind:value={title}
+						maxlength="140"
+						placeholder={mode === 'project' ? 'What are you working on?' : 'Give it a useful name'}
+						required
+					/></label
+				>{#if mode !== 'project'}<label
+						>Project<select bind:value={projectId}
+							><option value="">Quick Work</option>{#each shell.allProjects as p}<option
+									value={p.id}>{p.title}</option
+								>{/each}</select
+						></label
+					>{/if}{#if mode === 'note'}<label
+						>Type<select bind:value={kind}
+							><option value="note">Working note</option><option value="doc">Reference</option
+							><option value="decision">Decision</option></select
+						></label
+					>{/if}{#if mode === 'meeting'}<label
+						>Date<input type="date" bind:value={date} required /></label
+					>{/if}{#if mode === 'task' || mode === 'project'}<label
+						>{mode === 'project' ? 'Outcome / purpose' : 'Context'}
+						<span class="muted">(optional)</span><textarea
+							rows="3"
+							bind:value={body}
+							maxlength={mode === 'project' ? 500 : 100000}></textarea></label
+					>{/if}{/if}{#if error}<p class="error" role="alert">{error}</p>{/if}
+			<div class="form-footer">
+				<button type="button" class="button quiet" onclick={() => (mode = '')} disabled={busy}
+					>Cancel</button
+				><button
+					class="button primary"
+					disabled={busy || !(mode === 'capture' ? body.trim() : title.trim())}
+					>{busy ? 'Saving…' : mode === 'capture' ? 'Capture' : `Create ${mode}`}<Icon
+						name="arrow"
+						size={17}
+					/></button
+				>
 			</div>
-
-			<div class="mt-5 grid gap-4">
-				{#if modal === 'project'}
-					<label class="grid gap-2">
-						<span class="bp-meta">Title</span>
-						<input class="input input-bordered" bind:value={projectTitle} placeholder="Project title" />
-					</label>
-					<div class="grid gap-4 md:grid-cols-[13rem_minmax(0,1fr)]">
-						<label class="grid gap-2">
-							<span class="bp-meta">Kind</span>
-							<select class="select select-bordered" bind:value={projectKind}>
-								<option value="standard">Standard</option>
-								<option value="perpetual">Perpetual</option>
-							</select>
-						</label>
-						<label class="grid gap-2">
-							<span class="bp-meta">Summary</span>
-							<textarea class="textarea textarea-bordered min-h-28" bind:value={projectSummary} placeholder="Scope, owner, and current direction"></textarea>
-						</label>
-					</div>
-				{:else}
-					<label class="grid gap-2">
-						<span class="bp-meta">Project</span>
-						<select class="select select-bordered" bind:value={selectedProjectId}>
-							{#each shell.allProjects as project}
-								<option value={project.id}>{project.title}</option>
-							{/each}
-						</select>
-					</label>
-					{#if modal === 'task'}
-						<label class="grid gap-2">
-							<span class="bp-meta">Title</span>
-							<input class="input input-bordered" bind:value={taskTitle} placeholder="Task title" />
-						</label>
-						<label class="grid gap-2">
-							<span class="bp-meta">Working notes</span>
-							<textarea class="textarea textarea-bordered min-h-28" bind:value={taskDescription} placeholder="Context, blockers, or links"></textarea>
-						</label>
-						<div class="grid gap-4 md:grid-cols-4">
-							<label class="grid gap-2">
-								<span class="bp-meta">Status</span>
-								<select class="select select-bordered" bind:value={taskStatus}>
-									<option value="todo">todo</option>
-									<option value="in_progress">in progress</option>
-									<option value="blocked">blocked</option>
-									<option value="done">done</option>
-									<option value="cancelled">cancelled</option>
-								</select>
-							</label>
-							<label class="grid gap-2">
-								<span class="bp-meta">Priority</span>
-								<select class="select select-bordered" bind:value={taskPriority}>
-									<option value="low">low</option>
-									<option value="medium">medium</option>
-									<option value="high">high</option>
-									<option value="urgent">urgent</option>
-								</select>
-							</label>
-							<label class="grid gap-2">
-								<span class="bp-meta">Scheduled</span>
-								<input class="input input-bordered" type="date" bind:value={taskScheduledFor} />
-							</label>
-							<label class="grid gap-2">
-								<span class="bp-meta">Due</span>
-								<input class="input input-bordered" type="date" bind:value={taskDueAt} />
-							</label>
-						</div>
-					{:else if modal === 'meeting'}
-						<label class="grid gap-2">
-							<span class="bp-meta">Title</span>
-							<input class="input input-bordered" bind:value={meetingTitle} placeholder="Meeting title" />
-						</label>
-						<label class="grid gap-2">
-							<span class="bp-meta">Date</span>
-							<input class="input input-bordered" type="date" bind:value={meetingDate} />
-						</label>
-					{:else}
-						<label class="grid gap-2">
-							<span class="bp-meta">Title</span>
-							<input class="input input-bordered" bind:value={noteTitle} placeholder="Note title" />
-						</label>
-						<label class="grid gap-2">
-							<span class="bp-meta">Kind</span>
-							<select class="select select-bordered" bind:value={noteKind}>
-								<option value="note">Note</option>
-								<option value="doc">Doc</option>
-								<option value="decision">Decision</option>
-							</select>
-						</label>
-					{/if}
-				{/if}
-
-				{#if error}
-					<p class="text-sm text-error">{error}</p>
-				{/if}
-
-				<div class="flex justify-end gap-2 pt-1">
-					<button class="btn btn-ghost" onclick={closeModal}>Cancel</button>
-					<button
-						class="btn btn-primary"
-						disabled={
-							(modal === 'project' && !projectTitle.trim()) ||
-							(modal === 'task' && !taskTitle.trim()) ||
-							(modal === 'meeting' && !meetingTitle.trim()) ||
-							(modal === 'note' && !noteTitle.trim())
-						}
-						onclick={modal === 'project' ? submitProject : modal === 'task' ? submitTask : modal === 'meeting' ? submitMeeting : submitNote}
-					>
-						Create
-					</button>
-				</div>
-			</div>
-		</div>
-	</div>
-{/if}
+		</form></Modal
+	>{/if}

@@ -14,6 +14,9 @@ export const POST: RequestHandler = async ({ request }) => {
 		const payload = schema.parse(await request.json());
 		return json({ note: createNote(payload) });
 	} catch (error) {
-		return json({ error: error instanceof Error ? error.message : 'Invalid request' }, { status: 400 });
+		return json(
+			{ error: error instanceof Error ? error.message : 'Invalid request' },
+			{ status: 400 }
+		);
 	}
 };

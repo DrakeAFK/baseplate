@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import type { Project, TaskPriority, TaskStatus, TaskTreeItem } from '$lib/types/models';
-	import { cn } from '$lib/utils/cn';
-	import { formatDate, formatRelative } from '$lib/utils/dates';
+	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import { api } from '$lib/client/api';
+	import { formatDate, todayDate } from '$lib/utils/dates';
+	import type { Task, TaskTreeItem, Project } from '$lib/types/models';
+	import Icon from '../ui/Icon.svelte';
 	import TaskComposer from './TaskComposer.svelte';
 	import TaskNode from './TaskNode.svelte';
-
 	let {
 		item,
 		project,
@@ -18,226 +19,234 @@
 		depth?: number;
 		highlightedTaskId?: string | null;
 	} = $props();
-
-	const statusOptions: TaskStatus[] = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'];
-	const priorityOptions: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
-	const statusLabels: Record<TaskStatus, string> = {
-		todo: 'Todo',
-		in_progress: 'In progress',
-		blocked: 'Blocked',
-		done: 'Done',
-		cancelled: 'Cancelled'
-	};
-
-	let title = $state(untrack(() => item.title));
-	let description = $state(untrack(() => item.description_md));
-	let status = $state<TaskStatus>(untrack(() => item.status));
-	let priority = $state<TaskPriority>(untrack(() => item.priority));
-	let scheduledFor = $state(untrack(() => item.scheduled_for ?? ''));
-	let dueAt = $state(untrack(() => item.due_at ?? ''));
-	let syncedAt = $state(untrack(() => item.updated_at));
-	let detailsOpen = $state(false);
-	let subtaskComposerOpen = $state(false);
-	let saveState = $state<'idle' | 'saving' | 'error'>('idle');
-
-	const isHighlighted = $derived(item.id === highlightedTaskId);
+	let open = $state(false),
+		subtask = $state(false),
+		saving = $state(false),
+		error = $state(''),
+		draft = $state(untrack(() => ({ ...item })));
+	let reminder = $state(untrack(() => localDateTimeSafe(item.remind_at))),
+		parents = $state<Task[]>([]);
+	let seen = $state(untrack(() => item.updated_at));
+	let baseline = $state(untrack(() => JSON.stringify({ ...item, children: [] })));
+	let baselineReminder = $state(untrack(() => localDateTimeSafe(item.remind_at)));
 	const dirty = $derived(
-		title !== item.title ||
-			description !== item.description_md ||
-			status !== item.status ||
-			priority !== item.priority ||
-			scheduledFor !== (item.scheduled_for ?? '') ||
-			dueAt !== (item.due_at ?? '')
+		JSON.stringify({ ...draft, children: [] }) !== baseline || reminder !== baselineReminder
 	);
-	const summaryText = $derived(excerpt(description));
-
+	const overdue = $derived(
+		item.due_at && item.due_at < todayDate() && !['done', 'cancelled'].includes(item.status)
+	);
+	const shell = $derived(page.data.shell);
 	$effect(() => {
-		if (syncedAt !== item.updated_at) {
-			title = item.title;
-			description = item.description_md;
-			status = item.status;
-			priority = item.priority;
-			scheduledFor = item.scheduled_for ?? '';
-			dueAt = item.due_at ?? '';
-			syncedAt = item.updated_at;
-		}
-
-		if (isHighlighted) {
-			detailsOpen = true;
+		const current = item;
+		untrack(() => {
+			if (seen !== current.updated_at) {
+				if (!dirty) {
+					draft = { ...current };
+					reminder = localDateTimeSafe(current.remind_at);
+					baseline = JSON.stringify({ ...current, children: [] });
+					baselineReminder = reminder;
+				} else error = 'This task changed elsewhere. Reload the current task before editing again.';
+				seen = current.updated_at;
+			}
+		});
+	});
+	$effect(() => {
+		if (open) {
+			const projectId = draft.project_id;
+			void api<{ tasks: Task[] }>(`/api/tasks?projectId=${projectId}`)
+				.then((data) => (parents = data.tasks.filter((t) => t.id !== item.id)))
+				.catch(() => (parents = []));
 		}
 	});
-
-	function excerpt(value: string): string {
-		const normalized = value.replace(/\s+/g, ' ').trim();
-		if (!normalized) return '';
-		return normalized.length > 180 ? `${normalized.slice(0, 177)}...` : normalized;
+	$effect(() => {
+		if (highlightedTaskId === item.id || page.url.hash === `#task-${item.id}`) open = true;
+	});
+	function localDateTime(value: string) {
+		const date = new Date(value);
+		return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 	}
-
-	function toneForStatus(value: TaskStatus): string {
-		if (value === 'in_progress') return 'border-info/25 bg-info/10 text-info';
-		if (value === 'blocked') return 'border-error/25 bg-error/10 text-error';
-		if (value === 'done') return 'border-success/25 bg-success/10 text-success';
-		if (value === 'cancelled') return 'border-white/10 bg-[#0d1117] text-base-content/45';
-		return 'border-white/10 bg-white/[0.04] text-base-content/72';
-	}
-
-	function resetDraft(): void {
-		title = item.title;
-		description = item.description_md;
-		status = item.status;
-		priority = item.priority;
-		scheduledFor = item.scheduled_for ?? '';
-		dueAt = item.due_at ?? '';
-		saveState = 'idle';
-	}
-
-	async function save(): Promise<void> {
-		if (!dirty || saveState === 'saving') return;
-		saveState = 'saving';
-		const response = await fetch(`/api/tasks/${item.id}`, {
-			method: 'PATCH',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({
-				title,
-				description_md: description,
-				status,
-				priority,
-				scheduled_for: scheduledFor || null,
-				due_at: dueAt || null
-			})
-		});
-
-		if (!response.ok) {
-			saveState = 'error';
-			return;
+	async function update(patch: Partial<Task>, expected = item.updated_at) {
+		saving = true;
+		error = '';
+		try {
+			const result = await api<{ task: Task }>(
+				`/api/tasks/${item.id}`,
+				{ ...patch, expected_updated_at: expected },
+				'PATCH'
+			);
+			draft = { ...item, ...result.task };
+			reminder = localDateTimeSafe(result.task.remind_at);
+			baseline = JSON.stringify({ ...draft, children: [] });
+			baselineReminder = reminder;
+			seen = result.task.updated_at;
+			await invalidateAll();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			saving = false;
 		}
-
-		saveState = 'idle';
-		await invalidateAll();
+	}
+	async function save() {
+		await update(
+			{
+				title: draft.title,
+				description_md: draft.description_md,
+				status: draft.status,
+				priority: draft.priority,
+				scheduled_for: draft.scheduled_for || null,
+				due_at: draft.due_at || null,
+				project_id: draft.project_id,
+				parent_task_id: draft.parent_task_id || null,
+				remind_at: reminder ? new Date(reminder).toISOString() : null,
+				reminder_seen_at:
+					reminder !== localDateTimeSafe(item.remind_at) ? null : item.reminder_seen_at
+			},
+			draft.updated_at
+		);
+	}
+	function localDateTimeSafe(value: string | null) {
+		return value ? localDateTime(value) : '';
+	}
+	async function archive() {
+		saving = true;
+		try {
+			await api(`/api/tasks/${item.id}/${item.archived_at ? 'restore' : 'archive'}`, {});
+			await invalidateAll();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			saving = false;
+		}
 	}
 </script>
 
 <article
 	id={`task-${item.id}`}
-	class={cn(
-		'bp-task-card is-compact scroll-mt-28 transition',
-		isHighlighted && 'border-primary/60 bg-white/10 shadow-[0_18px_45px_rgba(88,166,255,0.12)]'
-	)}
-	style={`margin-left:${Math.min(depth * 14, 42)}px`}
+	class:task-done={item.status === 'done'}
+	class:task-highlight={highlightedTaskId === item.id}
+	class="task"
+	style={`--depth:${Math.min(depth, 4)}`}
 >
-	<div class="grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start">
-		<div class="min-w-0">
-			<div class="flex flex-wrap items-center gap-2">
-				<span class={`bp-priority-dot ${priority}`} title={`${priority} priority`}></span>
-				<span class={cn('bp-task-chip', toneForStatus(status))}>{statusLabels[status]}</span>
-				{#if scheduledFor}
-					<span class="bp-task-chip border-white/10 bg-white/[0.04] text-base-content/68">sched {formatDate(scheduledFor)}</span>
-				{/if}
-				{#if dueAt}
-					<span class="bp-task-chip border-warning/25 bg-warning/10 text-warning">Due {formatDate(dueAt)}</span>
-				{/if}
-				{#if item.children.length}
-					<span class="bp-task-chip border-white/10 bg-white/[0.04] text-base-content/68">
-						{item.children.length} child{item.children.length === 1 ? '' : 'ren'}
-					</span>
-				{/if}
-				<span class="bp-meta">upd {formatRelative(item.updated_at)}</span>
-			</div>
-			<input class="bp-task-title-input mt-3" bind:value={title} />
-			{#if !detailsOpen && summaryText}
-				<p class="bp-task-snippet mt-2">{summaryText}</p>
-			{/if}
-		</div>
-
-		<div class="flex flex-wrap items-center gap-2 xl:justify-end">
-			<select class="select select-bordered select-sm min-w-[9.5rem]" bind:value={status} aria-label="Status">
-				{#each statusOptions as option}
-					<option value={option}>{option.replaceAll('_', ' ')}</option>
-				{/each}
-			</select>
-			<button
-				class="btn btn-sm btn-ghost"
-				onclick={() => {
-					detailsOpen = !detailsOpen;
-					if (!detailsOpen) subtaskComposerOpen = false;
-				}}
-			>
-				{detailsOpen ? 'Less' : 'Details'}
-			</button>
-			<button
-				class="btn btn-sm btn-ghost"
-				onclick={() => {
-					detailsOpen = true;
-					subtaskComposerOpen = !subtaskComposerOpen;
-				}}
-			>
-				{subtaskComposerOpen ? 'Close subtask' : 'Add subtask'}
-			</button>
-			{#if dirty}
-				<button class="btn btn-sm btn-primary" onclick={save} disabled={saveState === 'saving'}>
-					{saveState === 'saving' ? 'Saving...' : 'Save'}
-				</button>
-				<button class="btn btn-sm btn-ghost" onclick={resetDraft}>Reset</button>
-			{/if}
-		</div>
+	<div class="task-row">
+		<button
+			class:checked={item.status === 'done'}
+			class="task-check"
+			aria-label={item.status === 'done' ? `Reopen ${item.title}` : `Complete ${item.title}`}
+			disabled={saving}
+			onclick={() =>
+				update({
+					status: item.status === 'done' ? 'todo' : 'done',
+					reminder_seen_at: new Date().toISOString()
+				})}
+			>{#if item.status === 'done'}<Icon name="check" size={14} />{/if}</button
+		><button class="task-title" onclick={() => (open = !open)} aria-expanded={open}
+			><span>{item.title}</span><span class="task-meta"
+				>{#if item.status === 'blocked'}<span class="warning">Blocked</span
+					>{:else if item.status === 'in_progress'}<span class="accent">In progress</span
+					>{/if}{#if item.due_at}<span class:overdue
+						>{overdue ? 'Overdue · ' : ''}{formatDate(item.due_at)}</span
+					>{:else if item.scheduled_for}<span
+						>{item.scheduled_for === todayDate()
+							? 'Today'
+							: `Planned ${formatDate(item.scheduled_for)}`}</span
+					>{/if}{#if item.priority === 'high' || item.priority === 'urgent'}<span
+						class:overdue={item.priority === 'urgent'}>{item.priority}</span
+					>{/if}{#if item.children.length}<span>{item.children.length} steps</span>{/if}</span
+			></button
+		><button
+			class:accent={!!item.focused}
+			class="icon-button"
+			aria-label={item.focused ? 'Remove from focus' : 'Focus on this task'}
+			title={item.focused ? 'Remove from focus' : 'Focus today'}
+			disabled={saving}
+			onclick={() => update({ focused: item.focused ? 0 : 1 })}
+			><Icon name="pin" size={16} /></button
+		><button
+			class="icon-button"
+			aria-label={`Details for ${item.title}`}
+			onclick={() => (open = !open)}><Icon name="more" size={18} /></button
+		>
 	</div>
-
-	{#if detailsOpen}
-		<div class="bp-task-details">
-			<div class="grid gap-3 lg:grid-cols-[10rem_10rem_10rem_auto]">
-				<label class="grid gap-2">
-					<span class="bp-meta">Priority</span>
-					<select class="select select-bordered w-full" bind:value={priority}>
-						{#each priorityOptions as option}
-							<option value={option}>{option}</option>
-						{/each}
-					</select>
-				</label>
-				<label class="grid gap-2">
-					<span class="bp-meta">Scheduled</span>
-					<input class="input input-bordered w-full" type="date" bind:value={scheduledFor} />
-				</label>
-				<label class="grid gap-2">
-					<span class="bp-meta">Due</span>
-					<input class="input input-bordered w-full" type="date" bind:value={dueAt} />
-				</label>
-				<div class="flex items-end justify-end">
-					<p class="bp-meta">{item.parent_task_id ? 'child task' : 'root task'}</p>
-				</div>
+	{#if open}<div class="task-details form-stack">
+			<label>Title<input bind:value={draft.title} maxlength="240" /></label>
+			<div class="form-grid">
+				<label
+					>Status<select bind:value={draft.status}
+						>{#each ['todo', 'in_progress', 'blocked', 'done', 'cancelled'] as status}<option
+								value={status}>{status.replaceAll('_', ' ')}</option
+							>{/each}</select
+					></label
+				><label
+					>Priority<select bind:value={draft.priority}
+						>{#each ['low', 'medium', 'high', 'urgent'] as priority}<option value={priority}
+								>{priority}</option
+							>{/each}</select
+					></label
+				><label>Plan for<input type="date" bind:value={draft.scheduled_for} /></label><label
+					>Due date<input type="date" bind:value={draft.due_at} /></label
+				>
 			</div>
-
-			<label class="grid gap-2">
-				<span class="bp-meta">Notes</span>
-				<textarea
-					class="textarea textarea-bordered min-h-28 w-full"
-					bind:value={description}
-					placeholder="Acceptance criteria, blockers, context, links"
-				></textarea>
-			</label>
-
-			{#if subtaskComposerOpen}
-				<TaskComposer
+			<label
+				>Reminder <span class="muted">(your local time)</span><input
+					type="datetime-local"
+					bind:value={reminder}
+				/></label
+			><label
+				>Context<textarea
+					rows="3"
+					bind:value={draft.description_md}
+					placeholder="What matters, what’s blocking it, or what done looks like"></textarea></label
+			>
+			<div class="form-grid">
+				<label
+					>Project<select bind:value={draft.project_id}
+						>{#each shell.allProjects as p}<option value={p.id}>{p.title}</option>{/each}</select
+					></label
+				><label
+					>Parent task<select bind:value={draft.parent_task_id}
+						><option value={null}>No parent</option>{#each parents as parent}<option
+								value={parent.id}>{parent.title}</option
+							>{/each}</select
+					></label
+				>
+			</div>
+			{#if item.source_note_id}<a class="text-link" href={`/api/notes/${item.source_note_id}/open`}
+					><Icon name="link" size={16} />Source note</a
+				>{/if}
+			<div class="actions">
+				<button class="button primary small" onclick={save} disabled={saving}>Save details</button
+				><button
+					class="button small"
+					onclick={() => update({ scheduled_for: todayDate() })}
+					disabled={saving}>Plan today</button
+				><button class="button small" onclick={() => (subtask = !subtask)}>Add subtask</button
+				><button class="button quiet small" onclick={archive} disabled={saving}
+					>{item.archived_at ? 'Restore' : 'Archive'}</button
+				>
+			</div>
+			{#if subtask}<TaskComposer
 					projectId={project.id}
 					parentTaskId={item.id}
-					submitLabel="Create subtask"
-					onCreated={() => {
-						subtaskComposerOpen = false;
-						detailsOpen = true;
-					}}
-				/>
-			{/if}
-		</div>
-	{/if}
-
-	{#if item.children.length}
-		<div class="bp-task-children">
-			{#each item.children as child (child.id)}
-				<TaskNode item={child} {project} depth={depth + 1} {highlightedTaskId} />
-			{/each}
-		</div>
-	{/if}
-
-	{#if saveState === 'error'}
-		<p class="text-sm text-error">Task changes did not save. Try again.</p>
-	{/if}
+					onCreated={() => (subtask = false)}
+				/>{/if}
+		</div>{/if}
+	{#if error}<p class="error" role="alert">{error}</p>
+		{#if draft.updated_at !== item.updated_at}<button
+				class="button small"
+				onclick={() => {
+					draft = { ...item };
+					reminder = localDateTimeSafe(item.remind_at);
+					baseline = JSON.stringify({ ...draft, children: [] });
+					baselineReminder = reminder;
+					error = '';
+				}}>Reload current task</button
+			>{/if}{/if}
+	{#if item.children.length}<div class="task-children">
+			{#each item.children as child (child.id)}<TaskNode
+					item={child}
+					{project}
+					depth={depth + 1}
+					{highlightedTaskId}
+				/>{/each}
+		</div>{/if}
 </article>

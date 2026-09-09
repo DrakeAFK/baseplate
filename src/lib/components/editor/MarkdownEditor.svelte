@@ -1,181 +1,383 @@
 <script lang="ts">
-	import { onDestroy, tick, untrack } from 'svelte';
-
+	import { onMount, onDestroy, untrack } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { api } from '$lib/client/api';
+	import Icon from '../ui/Icon.svelte';
+	import Modal from '../ui/Modal.svelte';
 	let {
 		value,
 		saveUrl,
-		method = 'PUT',
-		label = 'Markdown',
+		revision = '',
+		noteId = '',
+		label = 'Note',
 		previewHtml = '',
-		onSaved = (_payload: unknown) => {}
+		onSaved = (_: unknown) => {}
 	}: {
 		value: string;
 		saveUrl: string;
-		method?: 'PUT' | 'PATCH';
+		revision?: string;
+		noteId?: string;
 		label?: string;
 		previewHtml?: string;
 		onSaved?: (payload: unknown) => void;
 	} = $props();
-
-	let draft = $state(untrack(() => value));
-	let lastSavedValue = $state(untrack(() => value));
-	let lastSeenValue = $state(untrack(() => value));
-	let renderedHtml = $state(untrack(() => previewHtml));
-	let mode: 'edit' | 'preview' | 'split' = $state('split');
-	let saveState: 'idle' | 'saving' | 'saved' | 'error' = $state('idle');
-	let timer: ReturnType<typeof setTimeout> | null = null;
-	let queuedSave = $state(false);
-	let textarea = $state<HTMLTextAreaElement | null>(null);
-	const lineCount = $derived(draft ? draft.split('\n').length : 1);
-	const charCount = $derived(draft.length);
-
-	type SelectionSnapshot = {
-		start: number;
-		end: number;
-		direction: 'forward' | 'backward' | 'none';
-		scrollTop: number;
-	} | null;
-
-	function captureSelection(): SelectionSnapshot {
-		if (!textarea || document.activeElement !== textarea) return null;
-		return {
-			start: textarea.selectionStart,
-			end: textarea.selectionEnd,
-			direction: textarea.selectionDirection ?? 'none',
-			scrollTop: textarea.scrollTop
-		};
+	let draft = $state(untrack(() => value)),
+		saved = $state(untrack(() => value)),
+		base = $state(untrack(() => revision)),
+		html = $state(untrack(() => previewHtml));
+	let seenRevision = $state(untrack(() => revision));
+	let mode = $state('edit'),
+		saveStatus = $state('saved'),
+		message = $state(''),
+		history = $state(false),
+		linkOpen = $state(false),
+		linkQuery = $state(''),
+		conflict = $state<{ body: string; revision: string } | null>(null),
+		versions = $state<Array<{ id: number; body: string; created_at: string }>>([]),
+		links = $state<Array<{ object_type: string; object_id: string; title: string }>>([]);
+	let textarea = $state<HTMLTextAreaElement>(null!),
+		attachment = $state<HTMLInputElement>(null!);
+	let timer: ReturnType<typeof setTimeout> | undefined,
+		writing: Promise<boolean> | null = null,
+		destroyed = false,
+		bypass = false;
+	const dirty = $derived(draft !== saved);
+	const key = $derived(`bp-draft:${saveUrl}`);
+	function keepDraft() {
+		try {
+			localStorage.setItem(key, JSON.stringify({ body: draft, revision: base }));
+		} catch {
+			message = 'Local draft storage is full. Keep this page open until saving finishes.';
+		}
 	}
-
-	async function restoreSelection(snapshot: SelectionSnapshot): Promise<void> {
-		if (!snapshot) return;
-		await tick();
-		if (!textarea) return;
-		const start = Math.min(snapshot.start, textarea.value.length);
-		const end = Math.min(snapshot.end, textarea.value.length);
-		textarea.focus({ preventScroll: true });
-		textarea.setSelectionRange(start, end, snapshot.direction);
-		textarea.scrollTop = snapshot.scrollTop;
+	function changed() {
+		keepDraft();
+		saveStatus = 'unsaved';
+		clearTimeout(timer);
+		timer = setTimeout(() => void save(), 650);
 	}
-
 	$effect(() => {
-		if (value !== lastSeenValue) {
-			const hasLocalEdits = draft !== lastSavedValue;
-			const selection = captureSelection();
-			lastSeenValue = value;
-			lastSavedValue = value;
-			if (!hasLocalEdits) {
-				draft = value;
-				void restoreSelection(selection);
-			}
-		}
-		renderedHtml = previewHtml;
+		const incoming = revision;
+		if (incoming !== seenRevision)
+			untrack(() => {
+				seenRevision = incoming;
+				if (draft === saved) {
+					draft = value;
+					saved = value;
+					base = incoming;
+					html = previewHtml;
+				} else if (incoming !== base) {
+					conflict = { body: value, revision: incoming };
+					saveStatus = 'conflict';
+				}
+			});
 	});
-
-	function scheduleSave(): void {
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(() => void save(), 450);
-	}
-
-	function handleKeydown(event: KeyboardEvent): void {
-		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-			event.preventDefault();
-			void save();
+	onMount(() => {
+		try {
+			const local = JSON.parse(localStorage.getItem(key) ?? 'null');
+			if (local && local.body !== value) {
+				draft = local.body;
+				base = local.revision;
+				saveStatus = 'unsaved';
+				message = 'Recovered an unsaved draft from this device.';
+				if (base !== revision) {
+					conflict = { body: value, revision };
+					saveStatus = 'conflict';
+				}
+			}
+		} catch {
+			/* An invalid browser draft must not replace a document. */
+		}
+	});
+	async function performSave(): Promise<boolean> {
+		if (!dirty) return true;
+		if (conflict) return false;
+		const snapshot = draft,
+			url = saveUrl,
+			storageKey = key;
+		saveStatus = 'saving';
+		try {
+			const response = await fetch(url, {
+				method: 'PUT',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ body: snapshot, revision: base })
+			});
+			const payload = await response.json();
+			if (response.status === 409) {
+				const latest = await api<{ document: { body: string; revision: string } }>(
+					`/api/notes/${noteId}/history`
+				);
+				conflict = latest.document;
+				saveStatus = 'conflict';
+				return false;
+			}
+			if (!response.ok) throw new Error(payload.error || 'Could not save');
+			if (destroyed) return true;
+			saved = payload.document.body;
+			base = payload.document.revision;
+			html = payload.document.html;
+			if (draft === snapshot) {
+				draft = saved;
+				localStorage.removeItem(storageKey);
+				saveStatus = 'saved';
+				message = '';
+			} else {
+				keepDraft();
+				saveStatus = 'unsaved';
+			}
+			onSaved(payload);
+			return true;
+		} catch (e) {
+			if (!destroyed) {
+				saveStatus = 'error';
+				message = `${(e as Error).message}. Your draft is kept on this device.`;
+			}
+			return false;
 		}
 	}
-
-	async function save(): Promise<void> {
-		if (saveState === 'saving') {
-			queuedSave = true;
+	export async function flush(): Promise<boolean> {
+		return save();
+	}
+	async function save(): Promise<boolean> {
+		clearTimeout(timer);
+		if (writing) {
+			await writing;
+			if (!dirty) return true;
+		}
+		writing = performSave();
+		const result = await writing;
+		writing = null;
+		if (result && dirty && !destroyed && !conflict) return save();
+		return result;
+	}
+	beforeNavigate((navigation) => {
+		if (bypass || !dirty || navigation.to?.url.pathname === location.pathname) return;
+		if (navigation.willUnload) {
+			keepDraft();
+			navigation.cancel();
 			return;
 		}
-
-		if (draft === lastSavedValue) return;
-
-		saveState = 'saving';
-		queuedSave = false;
-		const snapshot = draft;
-
+		navigation.cancel();
+		void save().then((ok) => {
+			if (ok && navigation.to) {
+				bypass = true;
+				void goto(navigation.to.url).finally(() => (bypass = false));
+			}
+		});
+	});
+	function leaving(e: BeforeUnloadEvent) {
+		if (dirty) {
+			keepDraft();
+			e.preventDefault();
+		}
+	}
+	async function showHistory() {
 		try {
-			const response = await fetch(saveUrl, {
-				method,
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ body: snapshot })
-			});
-			const payload = await response.json().catch(() => null);
-			if (!response.ok) {
-				saveState = 'error';
+			const data = await api<{ versions: typeof versions }>(`/api/notes/${noteId}/history`);
+			versions = data.versions;
+			history = true;
+		} catch (e) {
+			message = (e as Error).message;
+		}
+	}
+	function insert(text: string) {
+		const start = textarea?.selectionStart ?? draft.length,
+			end = textarea?.selectionEnd ?? draft.length;
+		draft = draft.slice(0, start) + text + draft.slice(end);
+		changed();
+		mode = 'edit';
+	}
+	$effect(() => {
+		const q = linkQuery;
+		let alive = true;
+		const t = setTimeout(async () => {
+			if (!q.trim()) {
+				links = [];
 				return;
 			}
-
-			const nextValue = payload?.document?.body ?? snapshot;
-			const changedDuringSave = draft !== snapshot;
-			const selection = captureSelection();
-			lastSavedValue = nextValue;
-			lastSeenValue = nextValue;
-			if (!changedDuringSave) {
-				draft = nextValue;
-				void restoreSelection(selection);
+			try {
+				const r = await api<{ results: typeof links }>(`/api/search?q=${encodeURIComponent(q)}`);
+				if (alive) links = r.results;
+			} catch {
+				if (alive) links = [];
 			}
-			renderedHtml = payload?.document?.html ?? renderedHtml;
-			onSaved(payload);
-			saveState = 'saved';
-			setTimeout(() => {
-				if (saveState === 'saved') saveState = 'idle';
-			}, 1200);
-		} catch {
-			saveState = 'error';
-			return;
-		}
-
-		if (queuedSave || draft !== lastSavedValue) {
-			queuedSave = false;
-			void save();
+		}, 180);
+		return () => {
+			alive = false;
+			clearTimeout(t);
+		};
+	});
+	async function upload() {
+		const file = attachment.files?.[0];
+		if (!file) return;
+		try {
+			const form = new FormData();
+			form.set('file', file);
+			const response = await fetch(`/api/notes/${noteId}/attachment`, {
+				method: 'POST',
+				body: form
+			});
+			const result = await response.json();
+			if (!response.ok) throw new Error(result.error);
+			insert(`${result.image ? '!' : ''}[${result.name.replace(/[\[\]]/g, '')}](${result.url})`);
+		} catch (e) {
+			message = (e as Error).message;
+		} finally {
+			attachment.value = '';
 		}
 	}
-
 	onDestroy(() => {
-		if (timer) clearTimeout(timer);
+		destroyed = true;
+		clearTimeout(timer);
 	});
 </script>
 
-<div class="bp-editor-shell">
-	<div class="bp-editor-toolbar">
-		<div class="flex flex-wrap items-center gap-3">
-			<p class="bp-kicker">{label}</p>
-			<span class="bp-meta">{lineCount} lines</span>
-			<span class="bp-meta">{charCount} chars</span>
+<svelte:window
+	onbeforeunload={leaving}
+	ononline={() => {
+		if (dirty && !conflict) void save();
+	}}
+/>
+<div class="editor">
+	<div class="editor-toolbar">
+		<div class="segmented" aria-label="Editor view">
+			<button class:active={mode === 'edit'} onclick={() => (mode = 'edit')}>Write</button><button
+				class:active={mode === 'preview'}
+				onclick={async () => {
+					if (await save()) mode = 'preview';
+				}}>Read</button
+			>
 		</div>
-		<div class="flex flex-wrap items-center gap-2">
-			<div class="tabs tabs-boxed">
-				<button class="tab" class:tab-active={mode === 'edit'} onclick={() => (mode = 'edit')}>Edit</button>
-				<button class="tab" class:tab-active={mode === 'split'} onclick={() => (mode = 'split')}>Split</button>
-				<button class="tab" class:tab-active={mode === 'preview'} onclick={() => (mode = 'preview')}>Preview</button>
-			</div>
-			<span class="bp-pill">
-				{saveState === 'saving' ? 'Saving' : saveState === 'saved' ? 'Saved' : saveState === 'error' ? 'Error' : 'Clean'}
-			</span>
+		<div class="editor-tools">
+			{#if noteId}<button
+					class="icon-button"
+					title="Insert link"
+					aria-label="Insert workspace link"
+					onclick={() => (linkOpen = true)}><Icon name="link" size={18} /></button
+				><button class="button small quiet" onclick={() => attachment.click()}>Attach</button><input
+					hidden
+					type="file"
+					bind:this={attachment}
+					onchange={upload}
+				/><button class="button small quiet" onclick={showHistory}>History</button>{/if}<span
+				class:save-error={saveStatus === 'error' || saveStatus === 'conflict'}
+				class="save-state"
+				role="status"
+				>{saveStatus === 'saving'
+					? 'Saving…'
+					: saveStatus === 'unsaved'
+						? 'Unsaved'
+						: saveStatus === 'conflict'
+							? 'Changed elsewhere'
+							: saveStatus === 'error'
+								? 'Not saved'
+								: 'Saved'}</span
+			>{#if dirty}<button
+					class="button small"
+					onclick={() => void save()}
+					disabled={saveStatus === 'saving' || !!conflict}>Save</button
+				>{/if}
 		</div>
 	</div>
-
-	<div class={`bp-editor-grid ${mode === 'split' ? 'is-split' : ''}`}>
-		{#if mode !== 'preview'}
-			<div class="bp-editor-pane">
-				<textarea
-					bind:this={textarea}
-					class="bp-editor-textarea"
-					bind:value={draft}
-					oninput={scheduleSave}
-					onkeydown={handleKeydown}
-					onblur={() => void save()}
-					spellcheck="false"
-				></textarea>
+	{#if message}<p class="editor-message" role="status">{message}</p>{/if}
+	{#if conflict}<div class="conflict-panel">
+			<strong>This note changed elsewhere.</strong>
+			<p>Your draft is safe. Compare it with the current version below.</p>
+			<pre>{conflict.body}</pre>
+			<div class="actions">
+				<button
+					class="button"
+					onclick={() => {
+						draft = conflict!.body;
+						saved = draft;
+						base = conflict!.revision;
+						conflict = null;
+						localStorage.removeItem(key);
+						saveStatus = 'saved';
+					}}>Use current version</button
+				><button
+					class="button"
+					onclick={() => {
+						insert(`\n\n## Recovered version\n\n${conflict!.body}`);
+						base = conflict!.revision;
+						conflict = null;
+						void save();
+					}}>Keep both</button
+				><button
+					class="button primary"
+					onclick={() => {
+						base = conflict!.revision;
+						conflict = null;
+						void save();
+					}}>Save my draft instead</button
+				>
 			</div>
-		{/if}
-
-		{#if mode !== 'edit'}
-			<div class="bp-editor-pane prose prose-invert bp-editor-preview">
-				{@html renderedHtml}
-			</div>
-		{/if}
+		</div>{/if}
+	{#if mode === 'edit'}<textarea
+			class="writing-area"
+			bind:this={textarea}
+			bind:value={draft}
+			aria-label={label}
+			spellcheck="true"
+			oninput={changed}
+			onblur={() => {
+				if (dirty && !conflict) void save();
+			}}
+			onkeydown={(e) => {
+				if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+					e.preventDefault();
+					void save();
+				}
+				if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+					e.preventDefault();
+					e.stopPropagation();
+					linkOpen = true;
+				}
+			}}
+			placeholder="Start writing. Markdown is welcome."></textarea>{:else}<div
+			class="prose reading-area"
+		>
+			{@html html}
+		</div>{/if}
+	<div class="editor-footer">
+		<span>Markdown · {draft.trim() ? draft.trim().split(/\s+/).length : 0} words</span><span
+			>⌘ / Ctrl S to save</span
+		>
 	</div>
 </div>
+{#if history}<Modal title="Document history" onClose={() => (history = false)}
+		><p class="muted">
+			The last 50 saved versions. Restoring keeps the current version in history.
+		</p>
+		<div class="history-list">
+			{#each versions as version}<details>
+					<summary>{new Date(version.created_at).toLocaleString()}</summary>
+					<pre>{version.body}</pre>
+					<button
+						class="button"
+						onclick={() => {
+							draft = version.body;
+							history = false;
+							changed();
+						}}>Restore this version</button
+					>
+				</details>{/each}
+		</div></Modal
+	>{/if}
+{#if linkOpen}<Modal title="Link to your workspace" onClose={() => (linkOpen = false)}
+		><label
+			>Find a project, task, or note<input
+				bind:value={linkQuery}
+				placeholder="Start typing a title…"
+			/></label
+		>
+		<div class="command-results">
+			{#each links as link}<button
+					onclick={() => {
+						insert(`[[${link.object_type}/${link.object_id}|${link.title.replace(/[\]|]/g, '')}]]`);
+						linkOpen = false;
+					}}><span>{link.title}</span><small>{link.object_type}</small></button
+				>{/each}
+		</div>
+		<p class="muted">Links stay connected when you rename an item.</p></Modal
+	>{/if}

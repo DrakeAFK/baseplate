@@ -10,7 +10,7 @@ const markdown = new MarkdownIt({
 });
 
 export function renderMarkdown(content: string): string {
-	let transformed = content;
+	let transformed = content.replace(/\s*<!-- bp:tsk_[a-f0-9]{24} -->/g, '');
 
 	for (const link of extractWikiLinks(content)) {
 		const href = resolveObjectHref(link.type, link.id);
@@ -23,6 +23,9 @@ export function renderMarkdown(content: string): string {
 		allowedTags: sanitizeHtml.defaults.allowedTags.concat(['h1', 'h2', 'h3', 'h4', 'img']),
 		allowedAttributes: {
 			a: ['href', 'target', 'rel'],
+			img: ['src', 'alt', 'title', 'width', 'height'],
+			th: ['align'],
+			td: ['align'],
 			code: ['class']
 		}
 	});

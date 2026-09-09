@@ -11,7 +11,7 @@ node_modules/
 .yarn/
 
 # --- Local Workspace State (CRITICAL: NEVER COMMIT YOUR PRIVATE DATA) ---
-workspace/
+/workspace/
 
 # --- Environment Secrets ---
 .env
