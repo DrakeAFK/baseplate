@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { createTask, listTasks } from '$lib/server/services/workspace';
+import { createTask, listTasks } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	projectId: z.string().min(1),

@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { updateNote } from '$lib/server/services/workspace';
+import { updateNote } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	kind: z.enum(['note', 'doc', 'decision']).optional(),

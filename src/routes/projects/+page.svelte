@@ -2,8 +2,8 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import { formatRelative } from '$lib/utils/dates';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import { formatRelative } from '#lib/utils/dates.js';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let q = $state('');

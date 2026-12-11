@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { getOrCreateTodayDashboard, touchRecentItem } from '$lib/server/services/workspace';
+import { getOrCreateTodayDashboard, touchRecentItem } from '#lib/server/services/workspace.js';
 
 export const load: PageServerLoad = async () => {
 	const dashboard = getOrCreateTodayDashboard();

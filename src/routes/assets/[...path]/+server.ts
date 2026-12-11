@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getWorkspaceDir } from '$lib/server/workspace/paths';
+import { getWorkspaceDir } from '#lib/server/workspace/paths.js';
 import type { RequestHandler } from './$types';
 export const GET: RequestHandler = ({ params }) => {
 	const root = path.join(getWorkspaceDir(), 'attachments');

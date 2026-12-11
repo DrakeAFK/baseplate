@@ -1,4 +1,4 @@
-import type { NoteKind } from '$lib/types/models';
+import type { NoteKind } from '#lib/types/models.js';
 
 export function defaultTemplate(kind: NoteKind, title: string): string {
 	if (kind === 'meeting') {

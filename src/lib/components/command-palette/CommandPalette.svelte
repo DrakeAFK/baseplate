@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { api } from '$lib/client/api';
+	import { api } from '#lib/client/api.js';
 	import Modal from '../ui/Modal.svelte';
 	import Icon from '../ui/Icon.svelte';
 	let {

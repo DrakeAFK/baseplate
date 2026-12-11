@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { getProjectStatusCounts, listProjects } from '$lib/server/services/workspace';
+import { getProjectStatusCounts, listProjects } from '#lib/server/services/workspace.js';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const status = url.searchParams.get('status') ?? undefined;

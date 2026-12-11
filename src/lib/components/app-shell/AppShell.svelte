@@ -3,9 +3,9 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import type { Snippet } from 'svelte';
-	import type { AppShellData, TodayTask } from '$lib/types/models';
-	import { todayDate } from '$lib/utils/dates';
-	import { api } from '$lib/client/api';
+	import type { AppShellData, TodayTask } from '#lib/types/models.js';
+	import { todayDate } from '#lib/utils/dates.js';
+	import { api } from '#lib/client/api.js';
 	import Icon from '../ui/Icon.svelte';
 	import Modal from '../ui/Modal.svelte';
 	import CommandPalette from '../command-palette/CommandPalette.svelte';

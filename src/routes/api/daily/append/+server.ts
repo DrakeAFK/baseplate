@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { appendToToday } from '$lib/server/services/workspace';
+import { appendToToday } from '#lib/server/services/workspace.js';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request }) => {

@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { todayDate } from '$lib/utils/dates';
+import { todayDate } from '#lib/utils/dates.js';
 let workspace: typeof import('../services/workspace');
 let backup: typeof import('./backup');
 let connection: typeof import('../db/connection');

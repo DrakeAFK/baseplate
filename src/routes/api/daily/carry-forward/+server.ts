@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { carryForwardToday } from '$lib/server/services/workspace';
+import { carryForwardToday } from '#lib/server/services/workspace.js';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async () => {

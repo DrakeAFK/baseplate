@@ -1,4 +1,4 @@
-import type { LinkableObjectType } from '$lib/types/models';
+import type { LinkableObjectType } from '#lib/types/models.js';
 
 export interface WikiLinkMatch {
 	full: string;

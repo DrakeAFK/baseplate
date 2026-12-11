@@ -3,9 +3,9 @@ import path from 'node:path';
 import { getDb } from '../db/connection';
 import { getWorkspaceDir } from './paths';
 import { readManagedMarkdown, writeManagedMarkdown, walkFiles } from './files';
-import { createId } from '$lib/utils/ids';
-import { nowIso } from '$lib/utils/dates';
-import type { Note, NoteKind, Project } from '$lib/types/models';
+import { createId } from '#lib/utils/ids.js';
+import { nowIso } from '#lib/utils/dates.js';
+import type { Note, NoteKind, Project } from '#lib/types/models.js';
 
 export const indexHealth = { lastIndexedAt: '', errors: [] as string[], revision: 0 };
 export function discoverFile(filePath: string): void {

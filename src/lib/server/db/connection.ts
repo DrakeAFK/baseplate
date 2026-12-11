@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { getDbPath, getWorkspaceDir } from '$lib/server/workspace/paths';
+import { getDbPath, getWorkspaceDir } from '#lib/server/workspace/paths.js';
 import { migrate } from './migrate';
 import fs from 'node:fs';
 import path from 'node:path';

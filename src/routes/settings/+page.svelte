@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { api } from '$lib/client/api';
-	import Icon from '$lib/components/ui/Icon.svelte';
+	import { api } from '#lib/client/api.js';
+	import Icon from '#lib/components/ui/Icon.svelte';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let busy = $state(false),

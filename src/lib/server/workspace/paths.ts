@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { yearFromDate } from '$lib/utils/dates';
+import { yearFromDate } from '#lib/utils/dates.js';
 
 const repoRoot = process.cwd();
 const workspaceDir = process.env.WORKSPACE_DIR

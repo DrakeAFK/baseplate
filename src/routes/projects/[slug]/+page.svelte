@@ -2,13 +2,13 @@
 	import { page } from '$app/state';
 	import { invalidateAll, goto } from '$app/navigation';
 	import { untrack } from 'svelte';
-	import { api } from '$lib/client/api';
-	import { formatDate, formatRelative } from '$lib/utils/dates';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import TaskNode from '$lib/components/tasks/TaskNode.svelte';
-	import TaskComposer from '$lib/components/tasks/TaskComposer.svelte';
-	import type { TaskTreeItem } from '$lib/types/models';
+	import { api } from '#lib/client/api.js';
+	import { formatDate, formatRelative } from '#lib/utils/dates.js';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import TaskNode from '#lib/components/tasks/TaskNode.svelte';
+	import TaskComposer from '#lib/components/tasks/TaskComposer.svelte';
+	import type { TaskTreeItem } from '#lib/types/models.js';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let tab = $state('work'),

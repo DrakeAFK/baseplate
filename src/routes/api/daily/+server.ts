@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { getOrCreateTodayDashboard } from '$lib/server/services/workspace';
+import { getOrCreateTodayDashboard } from '#lib/server/services/workspace.js';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = () => {

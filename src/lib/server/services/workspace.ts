@@ -1,12 +1,12 @@
 import fs from 'node:fs';
-import { recoverInterruptedRestore } from '$lib/server/workspace/recovery';
+import { recoverInterruptedRestore } from '#lib/server/workspace/recovery.js';
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
-import { discoverFile, discoverWorkspace, indexHealth } from '$lib/server/workspace/discover';
-import { ConflictError, dateOnly } from '$lib/server/validation';
-import { getDb } from '$lib/server/db/connection';
-import { buildOutgoingLinks } from '$lib/markdown/extract-links';
-import { renderMarkdown } from '$lib/markdown/render';
+import { discoverFile, discoverWorkspace, indexHealth } from '#lib/server/workspace/discover.js';
+import { ConflictError, dateOnly } from '#lib/server/validation.js';
+import { getDb } from '#lib/server/db/connection.js';
+import { buildOutgoingLinks } from '#lib/markdown/extract-links.js';
+import { renderMarkdown } from '#lib/markdown/render.js';
 import { resolveObjectHref } from './links';
 import type {
 	AppShellData,
@@ -31,16 +31,16 @@ import type {
 	TaskTreeItem,
 	TodayTask,
 	TodayDashboard
-} from '$lib/types/models';
-import { formatDate, formatRelative, nowIso, todayDate } from '$lib/utils/dates';
-import { createId } from '$lib/utils/ids';
-import { toSlug, uniqueSlug } from '$lib/utils/slug';
+} from '#lib/types/models.js';
+import { formatDate, formatRelative, nowIso, todayDate } from '#lib/utils/dates.js';
+import { createId } from '#lib/utils/ids.js';
+import { toSlug, uniqueSlug } from '#lib/utils/slug.js';
 import {
 	fileExists,
 	readManagedMarkdown,
 	writeManagedMarkdown,
 	revision
-} from '$lib/server/workspace/files';
+} from '#lib/server/workspace/files.js';
 import {
 	getDailyNotePath,
 	getInboxPath,
@@ -50,9 +50,9 @@ import {
 	getProjectNotePath,
 	getProjectsDir,
 	getWorkspaceDir
-} from '$lib/server/workspace/paths';
-import { defaultTemplate } from '$lib/server/workspace/templates';
-import { appendCarryItems, pendingCarryItems } from '$lib/server/workspace/carry-forward';
+} from '#lib/server/workspace/paths.js';
+import { defaultTemplate } from '#lib/server/workspace/templates.js';
+import { appendCarryItems, pendingCarryItems } from '#lib/server/workspace/carry-forward.js';
 
 let bootstrapped = false;
 let watcher: FSWatcher | null = null;

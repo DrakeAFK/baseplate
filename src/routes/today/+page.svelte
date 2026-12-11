@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
-	import { api } from '$lib/client/api';
-	import { formatDate } from '$lib/utils/dates';
-	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
-	import TaskNode from '$lib/components/tasks/TaskNode.svelte';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import type { TodayTask } from '$lib/types/models';
+	import { api } from '#lib/client/api.js';
+	import { formatDate } from '#lib/utils/dates.js';
+	import MarkdownEditor from '#lib/components/editor/MarkdownEditor.svelte';
+	import TaskNode from '#lib/components/tasks/TaskNode.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import type { TodayTask } from '#lib/types/models.js';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let editor = $state<MarkdownEditor>();

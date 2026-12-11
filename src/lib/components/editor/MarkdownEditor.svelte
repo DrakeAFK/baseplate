@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { api } from '$lib/client/api';
+	import { api } from '#lib/client/api.js';
 	import Icon from '../ui/Icon.svelte';
 	import Modal from '../ui/Modal.svelte';
 	import MarkdownSource from './MarkdownSource.svelte';

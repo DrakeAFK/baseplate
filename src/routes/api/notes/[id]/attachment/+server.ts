@@ -1,9 +1,9 @@
 import { json } from '@sveltejs/kit';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { getNoteDocument } from '$lib/server/services/workspace';
-import { getWorkspaceDir } from '$lib/server/workspace/paths';
-import { atomicWrite } from '$lib/server/workspace/files';
+import { getNoteDocument } from '#lib/server/services/workspace.js';
+import { getWorkspaceDir } from '#lib/server/workspace/paths.js';
+import { atomicWrite } from '#lib/server/workspace/files.js';
 import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ params, request }) => {
 	try {

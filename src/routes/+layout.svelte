@@ -1,6 +1,6 @@
 <script lang="ts">
 	import './layout.css';
-	import AppShell from '$lib/components/app-shell/AppShell.svelte';
+	import AppShell from '#lib/components/app-shell/AppShell.svelte';
 
 	let { data, children } = $props();
 </script>

@@ -2,9 +2,9 @@
 	import { page } from '$app/state';
 	import { invalidateAll, goto } from '$app/navigation';
 	import { untrack } from 'svelte';
-	import { api } from '$lib/client/api';
-	import { formatRelative } from '$lib/utils/dates';
-	import type { NoteDocument, MeetingDocument } from '$lib/types/models';
+	import { api } from '#lib/client/api.js';
+	import { formatRelative } from '#lib/utils/dates.js';
+	import type { NoteDocument, MeetingDocument } from '#lib/types/models.js';
 	import MarkdownEditor from './MarkdownEditor.svelte';
 	import Icon from '../ui/Icon.svelte';
 	import Modal from '../ui/Modal.svelte';

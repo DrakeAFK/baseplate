@@ -1,7 +1,7 @@
-import { indexHealth } from '$lib/server/workspace/discover';
-import { maintenance, ensureDailyBackup } from '$lib/server/workspace/backup';
+import { indexHealth } from '#lib/server/workspace/discover.js';
+import { maintenance, ensureDailyBackup } from '#lib/server/workspace/backup.js';
 import type { Handle } from '@sveltejs/kit/hooks';
-import { bootstrapWorkspace } from '$lib/server/services/workspace';
+import { bootstrapWorkspace } from '#lib/server/services/workspace.js';
 export const handle: Handle = async ({ event, resolve }) => {
 	if (maintenance)
 		return new Response('Workspace is restoring. Try again shortly.', { status: 503 });

@@ -1,7 +1,7 @@
-import { createId } from '$lib/utils/ids';
-import { nowIso } from '$lib/utils/dates';
+import { createId } from '#lib/utils/ids.js';
+import { nowIso } from '#lib/utils/dates.js';
 import { extractWikiLinks } from './wikilinks';
-import type { ObjectLink } from '$lib/types/models';
+import type { ObjectLink } from '#lib/types/models.js';
 
 export function buildOutgoingLinks(
 	fromType: 'note' | 'task',

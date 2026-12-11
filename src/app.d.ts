@@ -3,7 +3,7 @@
 declare global {
 	namespace App {
 		interface PageData {
-			shell: import('$lib/types/models').AppShellData;
+			shell: import('#lib/types/models.js').AppShellData;
 		}
 		// interface Error {}
 		// interface Locals {}

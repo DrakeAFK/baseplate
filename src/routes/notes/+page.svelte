@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { api } from '$lib/client/api';
+	import { api } from '#lib/client/api.js';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { formatRelative, formatDate } from '$lib/utils/dates';
-	import Modal from '$lib/components/ui/Modal.svelte';
-	import Icon from '$lib/components/ui/Icon.svelte';
+	import { formatRelative, formatDate } from '#lib/utils/dates.js';
+	import Modal from '#lib/components/ui/Modal.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
 	import type { PageData } from './$types';
 	let importing = $state(false),
 		importTitle = $state(''),

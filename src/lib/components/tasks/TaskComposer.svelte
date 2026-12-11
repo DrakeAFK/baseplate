@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { api } from '$lib/client/api';
+	import { api } from '#lib/client/api.js';
 	import Icon from '../ui/Icon.svelte';
 	let {
 		projectId,

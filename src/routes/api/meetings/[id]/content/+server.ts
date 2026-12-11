@@ -1,8 +1,8 @@
-import { ConflictError } from '$lib/server/validation';
+import { ConflictError } from '#lib/server/validation.js';
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { saveMeetingContent } from '$lib/server/services/workspace';
+import { saveMeetingContent } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	body: z.string().max(2_000_000),

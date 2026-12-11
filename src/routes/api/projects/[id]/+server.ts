@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { updateProject } from '$lib/server/services/workspace';
+import { updateProject } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	title: z.string().trim().min(1).max(140).optional(),

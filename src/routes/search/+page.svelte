@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api } from '$lib/client/api';
-	import { formatRelative } from '$lib/utils/dates';
+	import { api } from '#lib/client/api.js';
+	import { formatRelative } from '#lib/utils/dates.js';
 	import { onMount } from 'svelte';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import type { SearchResult } from '$lib/types/models';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import type { SearchResult } from '#lib/types/models.js';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let q = $state(''),

@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { extractTasksFromMeetingMarkdown } from '$lib/server/services/workspace';
+import { extractTasksFromMeetingMarkdown } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	meetingId: z.string().min(1)

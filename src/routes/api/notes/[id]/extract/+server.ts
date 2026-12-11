@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
-import { getDb } from '$lib/server/db/connection';
+import { getDb } from '#lib/server/db/connection.js';
 import { z } from 'zod';
-import { extractTasksFromNote } from '$lib/server/services/workspace';
+import { extractTasksFromNote } from '#lib/server/services/workspace.js';
 import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ params, request }) => {
 	try {

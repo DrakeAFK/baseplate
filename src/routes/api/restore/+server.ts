@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { previewBackup, restoreBackup } from '$lib/server/workspace/backup';
+import { previewBackup, restoreBackup } from '#lib/server/workspace/backup.js';
 import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ request, url }) => {
 	try {

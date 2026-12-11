@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { processCapture } from '$lib/server/services/capture';
+import { processCapture } from '#lib/server/services/capture.js';
 import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ request, params }) => {
 	try {

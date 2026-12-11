@@ -1,4 +1,4 @@
-import { createBackup } from '$lib/server/workspace/backup';
+import { createBackup } from '#lib/server/workspace/backup.js';
 export const GET = () =>
 	new Response(new Uint8Array(createBackup()), {
 		headers: {

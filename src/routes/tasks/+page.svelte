@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import TaskNode from '$lib/components/tasks/TaskNode.svelte';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import type { TaskTreeItem } from '$lib/types/models';
+	import TaskNode from '#lib/components/tasks/TaskNode.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import type { TaskTreeItem } from '#lib/types/models.js';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let q = $state(''),

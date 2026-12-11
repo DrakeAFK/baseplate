@@ -1,5 +1,5 @@
-import type { NoteKind, SearchObjectType } from '$lib/types/models';
-import { getDb } from '$lib/server/db/connection';
+import type { NoteKind, SearchObjectType } from '#lib/types/models.js';
+import { getDb } from '#lib/server/db/connection.js';
 
 function getTitleForObject(type: SearchObjectType, id: string): string | null {
 	const table =

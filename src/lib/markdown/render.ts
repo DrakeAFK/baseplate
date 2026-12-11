@@ -1,7 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import sanitizeHtml from 'sanitize-html';
 import { extractWikiLinks } from './wikilinks';
-import { resolveObjectHref, resolveObjectLabel } from '$lib/server/services/links';
+import { resolveObjectHref, resolveObjectLabel } from '#lib/server/services/links.js';
 
 const markdown = new MarkdownIt({
 	html: false,

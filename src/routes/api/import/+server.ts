@@ -6,7 +6,7 @@ import {
 	saveNoteContent,
 	getNoteDocument,
 	listProjects
-} from '$lib/server/services/workspace';
+} from '#lib/server/services/workspace.js';
 export const POST = async ({ request }: { request: Request }) => {
 	try {
 		const input = z

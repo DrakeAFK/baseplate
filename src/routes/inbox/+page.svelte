@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
-	import { api } from '$lib/client/api';
-	import { formatRelative } from '$lib/utils/dates';
-	import Icon from '$lib/components/ui/Icon.svelte';
-	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
+	import { api } from '#lib/client/api.js';
+	import { formatRelative } from '#lib/utils/dates.js';
+	import Icon from '#lib/components/ui/Icon.svelte';
+	import MarkdownEditor from '#lib/components/editor/MarkdownEditor.svelte';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
 	let processed = $state(false),

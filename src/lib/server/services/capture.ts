@@ -1,6 +1,6 @@
 import { getDb } from '../db/connection';
-import { createId } from '$lib/utils/ids';
-import { nowIso } from '$lib/utils/dates';
+import { createId } from '#lib/utils/ids.js';
+import { nowIso } from '#lib/utils/dates.js';
 import {
 	appendToToday,
 	createNote,

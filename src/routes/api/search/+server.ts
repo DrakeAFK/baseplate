@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { searchWorkspace } from '$lib/server/services/workspace';
+import { searchWorkspace } from '#lib/server/services/workspace.js';
 
 export const GET: RequestHandler = async ({ url }) => {
 	const q = url.searchParams.get('q') ?? '';

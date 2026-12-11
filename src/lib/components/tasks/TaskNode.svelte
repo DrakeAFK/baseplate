@@ -2,9 +2,9 @@
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
-	import { api } from '$lib/client/api';
-	import { formatDate, todayDate } from '$lib/utils/dates';
-	import type { Task, TaskTreeItem, Project } from '$lib/types/models';
+	import { api } from '#lib/client/api.js';
+	import { formatDate, todayDate } from '#lib/utils/dates.js';
+	import type { Task, TaskTreeItem, Project } from '#lib/types/models.js';
 	import Icon from '../ui/Icon.svelte';
 	import TaskComposer from './TaskComposer.svelte';
 	import TaskNode from './TaskNode.svelte';

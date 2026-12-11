@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import matter from 'gray-matter';
-import type { NoteKind } from '$lib/types/models';
+import type { NoteKind } from '#lib/types/models.js';
 
 export interface ManagedFrontmatter {
 	[key: string]: unknown;

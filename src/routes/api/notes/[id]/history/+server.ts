@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
-import { getDb } from '$lib/server/db/connection';
-import { getNoteDocument } from '$lib/server/services/workspace';
+import { getDb } from '#lib/server/db/connection.js';
+import { getNoteDocument } from '#lib/server/services/workspace.js';
 import type { RequestHandler } from './$types';
 export const GET: RequestHandler = ({ params }) =>
 	json({

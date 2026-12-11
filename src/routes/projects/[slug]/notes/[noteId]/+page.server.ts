@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { getNoteDocument, touchRecentItem } from '$lib/server/services/workspace';
+import { getNoteDocument, touchRecentItem } from '#lib/server/services/workspace.js';
 
 export const load: PageServerLoad = async ({ params }) => {
 	try {

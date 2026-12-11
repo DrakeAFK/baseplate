@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
-import { getDb } from '$lib/server/db/connection';
-import { getProjectDashboard, getNoteDocument } from '$lib/server/services/workspace';
-import type { TaskTreeItem } from '$lib/types/models';
+import { getDb } from '#lib/server/db/connection.js';
+import { getProjectDashboard, getNoteDocument } from '#lib/server/services/workspace.js';
+import type { TaskTreeItem } from '#lib/types/models.js';
 import type { RequestHandler } from './$types';
 export const GET: RequestHandler = ({ params }) => {
 	const project = getDb().prepare('SELECT slug FROM projects WHERE id=?').get(params.id) as

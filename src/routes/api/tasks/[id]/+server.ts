@@ -1,8 +1,8 @@
-import { dateOnly, reminderDate, ConflictError } from '$lib/server/validation';
+import { dateOnly, reminderDate, ConflictError } from '#lib/server/validation.js';
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
-import { updateTask } from '$lib/server/services/workspace';
+import { updateTask } from '#lib/server/services/workspace.js';
 
 const schema = z.object({
 	expected_updated_at: z.string().optional(),
