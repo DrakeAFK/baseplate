@@ -1,6 +1,6 @@
 import { indexHealth } from '$lib/server/workspace/discover';
 import { maintenance, ensureDailyBackup } from '$lib/server/workspace/backup';
-import type { Handle } from '@sveltejs/kit';
+import type { Handle } from '@sveltejs/kit/hooks';
 import { bootstrapWorkspace } from '$lib/server/services/workspace';
 export const handle: Handle = async ({ event, resolve }) => {
 	if (maintenance)
