@@ -63,9 +63,7 @@
 				)}
 			</p>
 			<h1>{data.project.title}</h1>
-			<p class="subtitle">
-				{data.project.summary || 'Define the outcome, keep the context, and take the next step.'}
-			</p>
+			{#if data.project.summary}<p class="subtitle">{data.project.summary}</p>{/if}
 		</div>
 		<div class="actions">
 			<a href={`/api/projects/${data.project.id}/context`} class="button" download
@@ -96,8 +94,8 @@
 					project={data.project}
 					highlightedTaskId={page.url.hash.startsWith('#task-') ? page.url.hash.slice(6) : null}
 				/>{:else}<div class="empty compact">
-					<h3>{closed ? 'No closed work yet.' : 'What’s the next useful step?'}</h3>
-					<p>Add a task below. Break it down only when you need to.</p>
+					<h3>{closed ? 'No completed tasks' : 'No open tasks'}</h3>
+					<p>Add a task below.</p>
 				</div>{/each}<TaskComposer projectId={data.project.id} />
 		</div>
 		{#if data.homeNote}<a
@@ -110,7 +108,7 @@
 				><Icon name="arrow" size={18} /></a
 			>{/if}
 	{:else if tab === 'notes'}<div class="section-heading">
-			<h2>Keep the thinking close</h2>
+			<h2>Notes and documents</h2>
 			<div class="actions">
 				<button
 					class="button small"
@@ -149,7 +147,7 @@
 				>{/each}
 		</div>
 	{:else}<div class="section-heading">
-			<h2>Recently touched</h2>
+			<h2>Recent activity</h2>
 			<p class="muted">The latest saved work in this project</p>
 		</div>
 		<div class="activity-list">

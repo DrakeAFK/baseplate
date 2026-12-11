@@ -1,31 +1,27 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { readManagedMarkdown, writeManagedMarkdown } from './files';
+import { readManagedMarkdown, writeManagedMarkdown, type ManagedFrontmatter } from './files';
 
-const tempDir = path.join(process.cwd(), 'tmp-test-files');
-const tempFile = path.join(tempDir, 'note.md');
-
-afterEach(() => {
-	fs.rmSync(tempDir, { recursive: true, force: true });
-});
-
-describe('managed markdown files', () => {
-	it('round trips frontmatter and body', () => {
-		writeManagedMarkdown(
-			tempFile,
-			{
-				id: 'nte_example',
-				kind: 'note',
-				project: 'quick-work',
-				title: 'Example',
-				created_at: '2026-03-16T00:00:00.000Z',
-				updated_at: '2026-03-16T00:00:00.000Z'
-			},
-			'# Example\n\nHello world\n'
-		);
-		const parsed = readManagedMarkdown(tempFile);
-		expect(parsed.data.title).toBe('Example');
-		expect(parsed.body).toContain('Hello world');
+describe('managed Markdown', () => {
+	it('preserves the exact body, including the final newline choice', () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'baseplate-markdown-'));
+		const file = path.join(root, 'note.md');
+		const frontmatter: ManagedFrontmatter = {
+			id: 'nte_test',
+			kind: 'note',
+			title: 'Test',
+			created_at: '2026-01-01T00:00:00.000Z',
+			updated_at: '2026-01-01T00:00:00.000Z'
+		};
+		try {
+			for (const body of ['', 'Last line', 'Last line\n', 'Last line\n\n']) {
+				writeManagedMarkdown(file, frontmatter, body);
+				expect(readManagedMarkdown(file).body).toBe(body);
+			}
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

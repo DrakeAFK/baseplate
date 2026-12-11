@@ -19,9 +19,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">Give the work a home</p>
+			<p class="eyebrow">Workspace</p>
 			<h1>Projects</h1>
-			<p class="subtitle">Plans, notes, and next steps. Together.</p>
+			<p class="subtitle">Work and notes organized by project.</p>
 		</div>
 		<button
 			class="button primary"
@@ -54,7 +54,7 @@
 					/>
 				</div>
 				<h2>{project.title}</h2>
-				<p>{project.summary || 'A place to collect context and move the work forward.'}</p>
+				<p>{project.summary || 'No summary yet.'}</p>
 				<div class="project-card-footer">
 					<span>{project.kind === 'perpetual' ? 'Ongoing' : 'Project'}</span><span
 						>Updated {formatRelative(project.updated_at)}</span
@@ -63,7 +63,7 @@
 			>{:else}<div class="empty">
 				<Icon name="projects" size={30} />
 				<h2>{q ? 'Nothing by that name' : 'No projects here yet.'}</h2>
-				<p>Create a project around an outcome you want to reach.</p>
+				<p>Create a project to group related work and notes.</p>
 			</div>{/each}
 	</div>
 </div>

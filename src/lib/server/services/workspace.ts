@@ -52,6 +52,7 @@ import {
 	getWorkspaceDir
 } from '$lib/server/workspace/paths';
 import { defaultTemplate } from '$lib/server/workspace/templates';
+import { appendCarryItems, pendingCarryItems } from '$lib/server/workspace/carry-forward';
 
 let bootstrapped = false;
 let watcher: FSWatcher | null = null;
@@ -1252,14 +1253,49 @@ export function getYesterdayDailyNote(): { date: string; noteId: string } | null
 export function getOrCreateTodayDashboard(): TodayDashboard {
 	const noteDate = todayDate();
 	const dailyMeta = getOrCreateDailyNoteMeta(noteDate);
+	const daily = getNoteDocument(dailyMeta.note_id);
+	const yesterdayNote = getYesterdayDailyNote();
+	const previous = yesterdayNote ? getNoteDocument(yesterdayNote.noteId) : null;
 
 	return {
-		daily: getNoteDocument(dailyMeta.note_id),
+		daily,
 		dailyMeta,
-
 		todayTasks: getTodayTasks(),
-		yesterdayNote: getYesterdayDailyNote()
+		yesterdayNote,
+		previousDaily:
+			previous && yesterdayNote ? { date: yesterdayNote.date, html: previous.html } : null,
+		carryForward:
+			previous && yesterdayNote
+				? { fromDate: yesterdayNote.date, items: pendingCarryItems(previous.body, daily.body) }
+				: null
 	};
+}
+
+export function carryForwardToday(): { document: NoteDocument; added: number } {
+	const dashboard = getOrCreateTodayDashboard();
+	const items = dashboard.carryForward?.items ?? [];
+	if (!items.length) return { document: dashboard.daily, added: 0 };
+	return {
+		document: saveNoteContent(
+			dashboard.daily.note.id,
+			appendCarryItems(dashboard.daily.body, items),
+			dashboard.daily.revision
+		),
+		added: items.length
+	};
+}
+
+export function appendToToday(body: string): NoteDocument {
+	const addition = body.trim();
+	if (!addition || addition.length > 100_000)
+		throw new Error('Entry must be between 1 and 100,000 characters');
+	const daily = getOrCreateTodayDashboard().daily;
+	const current = daily.body.trimEnd();
+	return saveNoteContent(
+		daily.note.id,
+		current ? `${current}\n\n${addition}\n` : `${addition}\n`,
+		daily.revision
+	);
 }
 
 function getDailyNoteMetaByDate(noteDate: string): DailyNoteMeta | null {
@@ -1600,6 +1636,13 @@ export function extractTasksFromNote(
 	meetingId?: string
 ): Task[] {
 	const document = getNoteDocument(noteId);
+	const dailyDate =
+		document.note.kind === 'daily'
+			? (
+					getDb().prepare('SELECT note_date FROM daily_notes WHERE note_id=?').get(noteId) as
+						{ note_date: string } | undefined
+				)?.note_date
+			: null;
 	const created: Task[] = [];
 	let fenced = false;
 	const body = document.body
@@ -1644,6 +1687,7 @@ export function extractTasksFromNote(
 							projectId,
 							title,
 							status: match[2].trim() ? 'done' : 'todo',
+							scheduledFor: dailyDate === todayDate() ? dailyDate : undefined,
 							sourceNoteId: noteId,
 							sourceMeetingId: meetingId
 						});

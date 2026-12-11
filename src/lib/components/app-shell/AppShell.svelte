@@ -47,18 +47,23 @@
 		if (next === 'capture') body = localStorage.getItem('bp-capture-draft') ?? '';
 	}
 	function theme() {
-		light = document.documentElement.dataset.theme !== 'light';
+		light = document.documentElement.dataset.theme === 'dark';
 		document.documentElement.dataset.theme = light ? 'light' : 'dark';
 		localStorage.setItem('bp-theme', light ? 'light' : 'dark');
 	}
-	async function submit() {
+	async function submit(captureDestination: 'inbox' | 'today' = 'inbox') {
 		busy = true;
 		error = '';
 		try {
 			if (mode === 'capture') {
-				await api('/api/captures', { body });
+				if (captureDestination === 'today') {
+					await api('/api/daily/append', { body });
+					feedback = 'Added to Today.';
+				} else {
+					await api('/api/captures', { body });
+					feedback = 'Added to Inbox.';
+				}
 				localStorage.removeItem('bp-capture-draft');
-				feedback = 'Captured. Organize it in Inbox when you’re ready.';
 			}
 			if (mode === 'project') {
 				const result = await api<{ project: { slug: string } }>('/api/projects', {
@@ -119,7 +124,8 @@
 		}
 	}
 	onMount(() => {
-		light = localStorage.getItem('bp-theme') === 'light';
+		light = localStorage.getItem('bp-theme') !== 'dark';
+		document.documentElement.dataset.theme = light ? 'light' : 'dark';
 		online = navigator.onLine;
 		const network = () => (online = navigator.onLine);
 		window.addEventListener('online', network);
@@ -127,12 +133,15 @@
 		const create = (e: Event) => open((e as CustomEvent).detail || 'capture');
 		window.addEventListener('bp:create', create);
 		let revision = -1,
+			serverDay = '',
 			reminderSignature = JSON.stringify(shell.reminders),
 			stopped = false;
 		const refresh = async () => {
 			if (!navigator.onLine || mode || palette) return;
 			try {
-				const result = await api<{ revision: number; reminders: TodayTask[] }>('/api/health');
+				const result = await api<{ revision: number; reminders: TodayTask[]; today: string }>(
+					'/api/health'
+				);
 				if (stopped) return;
 				reminders = result.reminders;
 				if (
@@ -151,11 +160,19 @@
 				const nextReminders = JSON.stringify(result.reminders);
 				if (!document.hidden) {
 					if (
+						serverDay !== '' &&
+						serverDay !== result.today &&
+						document.activeElement instanceof HTMLTextAreaElement
+					)
+						return;
+					if (
 						(revision !== -1 && revision !== result.revision) ||
+						(serverDay !== '' && serverDay !== result.today) ||
 						reminderSignature !== nextReminders
 					)
 						await invalidateAll();
 					revision = result.revision;
+					serverDay = result.today;
 					reminderSignature = nextReminders;
 				}
 			} catch {
@@ -185,13 +202,9 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app-shell">
 	<aside class:open={menu} class="sidebar">
-		<a class="brand" href="/today"
-			><span class="brand-mark">b.</span><span
-				>baseplate<span class="brand-caption">A place for your work</span></span
-			></a
-		>
+		<a class="brand" href="/today"><span class="brand-mark">b.</span><span>baseplate</span></a>
 		<button class="search-trigger" onclick={() => (palette = true)}
-			><Icon name="search" size={18} /><span>Find anything</span><kbd>⌘ K</kbd></button
+			><Icon name="search" size={18} /><span>Search</span><kbd>⌘ K</kbd></button
 		>
 		<nav aria-label="Main navigation">
 			{#each nav as item}<a
@@ -219,7 +232,7 @@
 		</div>
 		<div class="sidebar-bottom">
 			<button class="button primary" onclick={() => open()}
-				><Icon name="plus" size={18} />Quick capture</button
+				><Icon name="plus" size={18} />Capture</button
 			>
 			<div class="sidebar-utilities">
 				<a href="/settings"><Icon name="settings" size={17} />Settings</a><button
@@ -294,7 +307,7 @@
 		)}
 />
 {#if mode}<Modal
-		title={mode === 'capture' ? 'Get it out of your head' : `New ${mode}`}
+		title={mode === 'capture' ? 'Capture' : `New ${mode}`}
 		onClose={() => {
 			if (!busy) mode = '';
 		}}
@@ -305,21 +318,19 @@
 			}}
 			class="form-stack"
 		>
-			{#if mode === 'capture'}<p class="muted">
-					An idea, a follow-up, something to figure out. Organize it later.
-				</p>
+			{#if mode === 'capture'}<p class="muted">Add to Today or leave it in Inbox.</p>
 				<label
 					>Your capture<textarea
 						rows="5"
 						bind:value={body}
 						oninput={() => localStorage.setItem('bp-capture-draft', body)}
-						placeholder="What’s on your mind?"
+						placeholder="Add a thought or follow-up…"
 						required></textarea></label
 				>{:else}<label
 					>{mode === 'project' ? 'Project name' : 'Title'}<input
 						bind:value={title}
 						maxlength="140"
-						placeholder={mode === 'project' ? 'What are you working on?' : 'Give it a useful name'}
+						placeholder={mode === 'project' ? 'Project name' : 'Title'}
 						required
 					/></label
 				>{#if mode !== 'project'}<label
@@ -345,10 +356,15 @@
 			<div class="form-footer">
 				<button type="button" class="button quiet" onclick={() => (mode = '')} disabled={busy}
 					>Cancel</button
-				><button
+				>{#if mode === 'capture'}<button
+						type="button"
+						class="button"
+						onclick={() => void submit('today')}
+						disabled={busy || !body.trim()}>Add to Today</button
+					>{/if}<button
 					class="button primary"
 					disabled={busy || !(mode === 'capture' ? body.trim() : title.trim())}
-					>{busy ? 'Saving…' : mode === 'capture' ? 'Capture' : `Create ${mode}`}<Icon
+					>{busy ? 'Saving…' : mode === 'capture' ? 'Add to Inbox' : `Create ${mode}`}<Icon
 						name="arrow"
 						size={17}
 					/></button

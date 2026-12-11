@@ -44,7 +44,10 @@ export function writeManagedMarkdown(
 	const data = Object.fromEntries(
 		Object.entries(frontmatter).filter(([, value]) => value !== undefined)
 	);
-	atomicWrite(filePath, matter.stringify(body, data));
+	const serialized = matter.stringify(body, data);
+	// gray-matter adds a final newline when the body has none. Keep the editor's
+	// exact text so an autosave does not rewrite its last line and move the caret.
+	atomicWrite(filePath, body.endsWith('\n') ? serialized : serialized.slice(0, -1));
 }
 export function readManagedMarkdown(filePath: string): { data: ManagedFrontmatter; body: string } {
 	const parsed = matter(fs.readFileSync(filePath, 'utf8'));

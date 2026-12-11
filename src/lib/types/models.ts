@@ -162,9 +162,10 @@ export interface TodayTask extends Task {
 export interface TodayDashboard {
 	daily: NoteDocument;
 	dailyMeta: DailyNoteMeta;
-
 	todayTasks: TodayTask[];
 	yesterdayNote: { date: string; noteId: string } | null;
+	previousDaily: { date: string; html: string } | null;
+	carryForward: { fromDate: string; items: string[] } | null;
 }
 
 export interface NotesIndexItem {

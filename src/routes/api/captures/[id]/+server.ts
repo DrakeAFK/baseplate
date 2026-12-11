@@ -6,7 +6,7 @@ export const POST: RequestHandler = async ({ request, params }) => {
 	try {
 		const data = z
 			.object({
-				action: z.enum(['task', 'note', 'doc', 'decision', 'archive', 'restore']),
+				action: z.enum(['task', 'note', 'doc', 'decision', 'daily', 'archive', 'restore']),
 				projectId: z.string().optional()
 			})
 			.parse(await request.json());

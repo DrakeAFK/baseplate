@@ -23,9 +23,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">Across your projects</p>
+			<p class="eyebrow">All projects</p>
 			<h1>{data.archived ? 'Archived work' : 'Work'}</h1>
-			<p class="subtitle">A clear view of what’s moving, waiting, and done.</p>
+			<p class="subtitle">Tasks from every project.</p>
 		</div>
 		<button
 			class="button primary"
@@ -67,8 +67,8 @@
 					><TaskNode item={{ ...task, children: [] } as TaskTreeItem} {project} />
 				</div>{/if}{:else}<div class="empty">
 				<Icon name="tasks" size={28} />
-				<h2>{q ? 'No matching work' : 'A clean slate.'}</h2>
-				<p>{q ? 'Try another search or project.' : 'Add a task when you know the next step.'}</p>
+				<h2>{q ? 'No matching tasks' : 'No tasks yet'}</h2>
+				<p>{q ? 'Try another search or project.' : 'Add a task to get started.'}</p>
 			</div>{/each}
 	</div>
 </div>

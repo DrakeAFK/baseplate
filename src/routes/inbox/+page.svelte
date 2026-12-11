@@ -34,9 +34,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">Capture now. Find a home later.</p>
+			<p class="eyebrow">Unsorted</p>
 			<h1>Inbox</h1>
-			<p class="subtitle">Make space in your head without losing the thought.</p>
+			<p class="subtitle">Turn captures into tasks or notes, or archive them.</p>
 		</div>
 		<button
 			class="button primary"
@@ -72,6 +72,8 @@
 				class="button small"
 				onclick={() => process(selected, 'task')}
 				disabled={busy}>Make tasks</button
+			><button class="button small" onclick={() => process(selected, 'daily')} disabled={busy}
+				>Add to Today</button
 			><button class="button small" onclick={() => process(selected, 'archive')} disabled={busy}
 				>Archive</button
 			>
@@ -101,6 +103,10 @@
 							disabled={busy}><Icon name="tasks" size={16} />Make task</button
 						><button
 							class="button small"
+							onclick={() => process([entry.id], 'daily')}
+							disabled={busy}>Add to Today</button
+						><button
+							class="button small"
 							onclick={() => process([entry.id], 'note')}
 							disabled={busy}>Make note</button
 						><button
@@ -116,11 +122,11 @@
 				</div>
 			</article>{:else}<div class="empty roomy">
 				<Icon name="inbox" size={32} />
-				<h2>{processed ? 'Nothing processed yet.' : 'Nothing on your mind? Good.'}</h2>
+				<h2>{processed ? 'No processed items' : 'Inbox is empty'}</h2>
 				<p>
 					{processed
-						? 'Captured items you organize or archive will appear here.'
-						: 'Capture ideas and follow-ups anywhere with the + button.'}
+						? 'Items you sort or archive will appear here.'
+						: 'Use Capture to add an item.'}
 				</p>
 			</div>{/each}
 	</div>

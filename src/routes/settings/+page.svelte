@@ -17,14 +17,14 @@
 			files: number;
 		} | null>(null),
 		approved = $state(false),
-		light = $state(false),
+		light = $state(true),
 		notifications = $state(false);
 	onMount(() => {
-		light = localStorage.getItem('bp-theme') === 'light';
+		light = localStorage.getItem('bp-theme') !== 'dark';
 		notifications = localStorage.getItem('bp-notifications') === 'on';
 	});
 	function theme() {
-		light = document.documentElement.dataset.theme !== 'light';
+		light = document.documentElement.dataset.theme === 'dark';
 		document.documentElement.dataset.theme = light ? 'light' : 'dark';
 		localStorage.setItem('bp-theme', light ? 'light' : 'dark');
 	}
@@ -89,9 +89,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">Make yourself at home</p>
+			<p class="eyebrow">Workspace</p>
 			<h1>Settings</h1>
-			<p class="subtitle">Your workspace, your files, your preferences.</p>
+			<p class="subtitle">Display, reminders, and workspace data.</p>
 		</div>
 	</header>
 	{#if error}<p class="notice error" role="alert">{error}</p>{/if}{#if message}<p
@@ -103,7 +103,7 @@
 	<div class="settings-grid">
 		<section class="settings-card">
 			<h2>Appearance</h2>
-			<p>A quiet workspace in whichever light you prefer. This preference stays on this device.</p>
+			<p>Theme is saved on this device.</p>
 			<button class="button" onclick={theme}
 				><Icon name={light ? 'moon' : 'today'} />{light
 					? 'Use dark mode'

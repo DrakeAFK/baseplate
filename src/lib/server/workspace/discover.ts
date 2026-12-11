@@ -64,9 +64,23 @@ export function discoverFile(filePath: string): void {
 								: 'note';
 	const kinds = ['project_home', 'note', 'doc', 'decision', 'meeting', 'daily', 'inbox'];
 	const kind = known?.kind ?? (kinds.includes(parsed.data.kind) ? parsed.data.kind : inferred);
+	// YAML parsers turn unquoted YYYY-MM-DD values into Date objects.
+	const dateValue: unknown = parsed.data.note_date;
+	const noteDate =
+		dateValue instanceof Date
+			? dateValue.toISOString().slice(0, 10)
+			: typeof dateValue === 'string'
+				? dateValue
+				: path.basename(filePath, '.md');
+	const titleValue: unknown = parsed.data.title;
 	const title =
-		parsed.data.title || parsed.body.match(/^#\s+(.+)$/m)?.[1] || path.basename(filePath, '.md');
-	const noteDate = parsed.data.note_date || path.basename(filePath, '.md');
+		(typeof titleValue === 'string'
+			? titleValue
+			: titleValue instanceof Date
+				? titleValue.toISOString().slice(0, 10)
+				: '') ||
+		parsed.body.match(/^#\s+(.+)$/m)?.[1] ||
+		path.basename(filePath, '.md');
 	if (kind === 'daily' && !/^\d{4}-\d{2}-\d{2}$/.test(noteDate))
 		throw new Error(`Invalid daily date: ${relative}`);
 	if (kind === 'meeting' && !project) throw new Error(`Meeting needs a project: ${relative}`);
@@ -114,6 +128,8 @@ export function discoverFile(filePath: string): void {
 		).run(createId('dly'), id, noteDate, now, now);
 	if (
 		!candidateId ||
+		typeof parsed.data.title !== 'string' ||
+		(kind === 'daily' && typeof parsed.data.note_date !== 'string') ||
 		parsed.data.project_id !== project?.id ||
 		(kind === 'meeting' && !parsed.data.meeting_id)
 	) {

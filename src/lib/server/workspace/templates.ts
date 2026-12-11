@@ -10,7 +10,7 @@ export function defaultTemplate(kind: NoteKind, title: string): string {
 	}
 
 	if (kind === 'daily') {
-		return `# ${title}\n\n## Focus\n\n## Notes\n`;
+		return '';
 	}
 
 	if (kind === 'project_home') {

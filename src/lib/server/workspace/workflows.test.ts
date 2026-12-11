@@ -90,6 +90,42 @@ describe('critical workspace workflows', () => {
 		});
 		expect(workspace.getTodayTasks().some((task) => task.id === overdue.id)).toBe(true);
 	});
+	it('carries loose daily checkboxes forward once without rewriting the prior day', () => {
+		const prior = new Date();
+		prior.setDate(prior.getDate() - 1);
+		const date = todayDate(prior);
+		const file = path.join(root, 'daily', date.slice(0, 4), `${date}.md`);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(
+			file,
+			`---\nkind: daily\ntitle: ${date}\nnote_date: ${date}\n---\n\n- [ ] Call from yesterday\n- [x] Finished yesterday\n`
+		);
+		workspace.reindexWorkspace();
+		const before = workspace.getOrCreateTodayDashboard();
+		expect(before.carryForward?.items).toEqual(['Call from yesterday']);
+		const result = workspace.carryForwardToday();
+		expect(result.added).toBe(1);
+		expect(result.document.body).toContain('- [ ] Call from yesterday');
+		expect(workspace.carryForwardToday().added).toBe(0);
+		expect(fs.readFileSync(file, 'utf8')).toContain('- [x] Finished yesterday');
+		const quickWork = workspace
+			.getShellData()
+			.allProjects.find((project) => project.slug === 'quick-work')!;
+		const [linked] = workspace.extractTasksFromNote(result.document.note.id, quickWork.id);
+		expect(linked.scheduled_for).toBe(todayDate());
+		expect(workspace.getTodayTasks().some((task) => task.id === linked.id)).toBe(true);
+	});
+	it('adds a capture to Today once and leaves its text out of Inbox', () => {
+		const item = capture.createCapture('Build tiny debug display\n\nKeep the serial trace.');
+		const prior = workspace.getOrCreateTodayDashboard().daily.body;
+		expect(capture.processCapture(item.id, 'daily')).toBe('/today');
+		const today = workspace.getOrCreateTodayDashboard().daily.body;
+		expect(today).toContain('Build tiny debug display\n\nKeep the serial trace.');
+		expect(today).not.toBe(prior);
+		capture.processCapture(item.id, 'daily');
+		expect(workspace.getOrCreateTodayDashboard().daily.body).toBe(today);
+		expect(capture.listCaptures()).not.toContainEqual(expect.objectContaining({ id: item.id }));
+	});
 	it('restores full state including captures, task metadata, documents, and recovery copy', async () => {
 		const item = capture.createCapture('Keep this captured idea');
 		const before = workspace.listTasks().length;

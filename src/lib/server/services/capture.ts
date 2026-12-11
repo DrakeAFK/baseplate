@@ -1,7 +1,13 @@
 import { getDb } from '../db/connection';
 import { createId } from '$lib/utils/ids';
 import { nowIso } from '$lib/utils/dates';
-import { createNote, createTask, saveNoteContent, getNoteDocument } from './workspace';
+import {
+	appendToToday,
+	createNote,
+	createTask,
+	saveNoteContent,
+	getNoteDocument
+} from './workspace';
 export interface Capture {
 	id: string;
 	body: string;
@@ -33,7 +39,7 @@ export function createCapture(body: string): Capture {
 }
 export function processCapture(
 	id: string,
-	action: 'task' | 'note' | 'doc' | 'decision' | 'archive' | 'restore',
+	action: 'task' | 'note' | 'doc' | 'decision' | 'daily' | 'archive' | 'restore',
 	projectId?: string
 ): string | null {
 	const db = getDb();
@@ -49,7 +55,10 @@ export function processCapture(
 		return capture.result_href;
 	}
 	let href: string | null = null;
-	if (action !== 'archive') {
+	if (action === 'daily') {
+		appendToToday(capture.body);
+		href = '/today';
+	} else if (action !== 'archive') {
 		const project = (
 			projectId
 				? db.prepare('SELECT id,slug FROM projects WHERE id=?').get(projectId)

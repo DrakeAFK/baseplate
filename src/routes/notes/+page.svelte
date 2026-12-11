@@ -53,9 +53,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">A place for the thinking</p>
+			<p class="eyebrow">Workspace</p>
 			<h1>{data.archived ? 'Archived notes' : 'Notes'}</h1>
-			<p class="subtitle">Working ideas, references, and decisions worth keeping.</p>
+			<p class="subtitle">Daily notes, project notes, and references.</p>
 		</div>
 		<div class="actions">
 			<button class="button" onclick={() => (importing = true)}>Import Markdown</button><button
@@ -110,8 +110,8 @@
 					>{/if}
 			</div>{:else}<div class="empty">
 				<Icon name="notes" size={30} />
-				<h2>{q ? 'No matching notes' : 'Room for a new idea.'}</h2>
-				<p>Capture a working thought, a reference, or the reason behind a decision.</p>
+				<h2>{q ? 'No matching notes' : 'No notes yet'}</h2>
+				<p>{q ? 'Try another search or filter.' : 'Create a note to get started.'}</p>
 			</div>{/each}
 	</div>
 </div>

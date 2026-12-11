@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { onMount, onDestroy, untrack } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { api } from '$lib/client/api';
 	import Icon from '../ui/Icon.svelte';
 	import Modal from '../ui/Modal.svelte';
+	import MarkdownSource from './MarkdownSource.svelte';
 	let {
 		value,
 		saveUrl,
@@ -35,7 +36,7 @@
 		conflict = $state<{ body: string; revision: string } | null>(null),
 		versions = $state<Array<{ id: number; body: string; created_at: string }>>([]),
 		links = $state<Array<{ object_type: string; object_id: string; title: string }>>([]);
-	let textarea = $state<HTMLTextAreaElement>(null!),
+	let source = $state<MarkdownSource>(null!),
 		attachment = $state<HTMLInputElement>(null!);
 	let timer: ReturnType<typeof setTimeout> | undefined,
 		writing: Promise<boolean> | null = null,
@@ -181,11 +182,9 @@
 		}
 	}
 	function insert(text: string) {
-		const start = textarea?.selectionStart ?? draft.length,
-			end = textarea?.selectionEnd ?? draft.length;
-		draft = draft.slice(0, start) + text + draft.slice(end);
-		changed();
 		mode = 'edit';
+		source?.insert(text);
+		void tick().then(() => source?.refreshAndFocus());
 	}
 	$effect(() => {
 		const q = linkQuery;
@@ -241,7 +240,14 @@
 <div class="editor">
 	<div class="editor-toolbar">
 		<div class="segmented" aria-label="Editor view">
-			<button class:active={mode === 'edit'} onclick={() => (mode = 'edit')}>Write</button><button
+			<button
+				class:active={mode === 'edit'}
+				onclick={async () => {
+					mode = 'edit';
+					await tick();
+					source?.refreshAndFocus();
+				}}>Write</button
+			><button
 				class:active={mode === 'preview'}
 				onclick={async () => {
 					if (await save()) mode = 'preview';
@@ -279,6 +285,32 @@
 				>{/if}
 		</div>
 	</div>
+	{#if mode === 'edit'}<div class="editor-formatting" aria-label="Markdown formatting">
+			<button type="button" title="Heading 1" onclick={() => source?.prefixLine('# ')}>H1</button>
+			<button type="button" title="Heading 2" onclick={() => source?.prefixLine('## ')}>H2</button>
+			<span class="format-divider"></span>
+			<button
+				type="button"
+				title="Bold · Ctrl/Cmd+B"
+				onclick={() => source?.wrapSelection('**', 'bold text')}><strong>B</strong></button
+			>
+			<button
+				type="button"
+				title="Italic · Ctrl/Cmd+I"
+				onclick={() => source?.wrapSelection('*', 'italic text')}><em>I</em></button
+			>
+			<button type="button" title="Inline code" onclick={() => source?.wrapSelection('`', 'code')}
+				>Code</button
+			>
+			<span class="format-divider"></span>
+			<button type="button" title="Bullet list" onclick={() => source?.prefixLine('- ')}
+				>List</button
+			>
+			<button type="button" title="Checkbox" onclick={() => source?.prefixLine('- [ ] ')}
+				>☐ Task</button
+			>
+			<span class="format-hint">Type / for blocks · Ctrl+Space for suggestions</span>
+		</div>{/if}
 	{#if message}<p class="editor-message" role="status">{message}</p>{/if}
 	{#if conflict}<div class="conflict-panel">
 			<strong>This note changed elsewhere.</strong>
@@ -313,30 +345,23 @@
 				>
 			</div>
 		</div>{/if}
-	{#if mode === 'edit'}<textarea
-			class="writing-area"
-			bind:this={textarea}
-			bind:value={draft}
-			aria-label={label}
-			spellcheck="true"
-			oninput={changed}
-			onblur={() => {
+	<div hidden={mode !== 'edit'}>
+		<MarkdownSource
+			bind:this={source}
+			value={draft}
+			{label}
+			onChange={(next) => {
+				draft = next;
+				changed();
+			}}
+			onBlur={() => {
 				if (dirty && !conflict) void save();
 			}}
-			onkeydown={(e) => {
-				if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-					e.preventDefault();
-					void save();
-				}
-				if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-					e.preventDefault();
-					e.stopPropagation();
-					linkOpen = true;
-				}
-			}}
-			placeholder="Start writing. Markdown is welcome."></textarea>{:else}<div
-			class="prose reading-area"
-		>
+			onSave={() => void save()}
+			onLink={() => (linkOpen = true)}
+		/>
+	</div>
+	{#if mode === 'preview'}<div class="prose reading-area">
 			{@html html}
 		</div>{/if}
 	<div class="editor-footer">

@@ -1,17 +1,20 @@
 # Baseplate
 
-A self-hosted workspace for engineering projects: tasks, working notes, references, decisions, meetings, and daily logs in one place. Dark by default, with light mode and a layout designed for phones as well as desktops.
+A self-hosted workspace for engineering projects: tasks, working notes, references, decisions, meetings, and daily logs in one place. Light by default, with dark mode and a layout designed for phones as well as desktops.
 
 ## Daily use
 
-- **Today** brings together pinned focus, overdue commitments, scheduled work, and reminders.
+- **Today** opens directly to a daily note beside focus, overdue commitments, scheduled work, and reminders. Add a task there, link note checkboxes to Work, or bring loose unfinished checkboxes forward from the previous daily note.
 - **Work** holds tasks across projects, with subtasks, status, priority, planned dates, deadlines, reminders, and an archive.
 - **Projects** brings work, knowledge, and recent activity together. Quick Work is the permanent home for one-off tasks.
 - **Notes** collects working notes, references, decisions, meetings, and daily notes. Markdown supports code blocks, tables, wiki-links, backlinks, and attachments.
-- **Inbox** captures individual thoughts and turns them into tasks or documents. The original inbox scratchpad remains available.
+- **Inbox** captures individual thoughts and turns them into tasks, documents, or entries in today's note. The original inbox scratchpad remains available.
+- **Capture** can send text straight to Today from anywhere in the app, without a stop in Inbox.
 - **Search** finds projects, tasks, and document text, with filters and searches saved on this device. Use Cmd/Ctrl+K for search and creation, or Cmd/Ctrl+Shift+C for capture.
 
-The editor autosaves, retains local drafts, detects conflicting document saves, and keeps up to 50 document versions. Use **Link checklist to work** to extract Markdown checkboxes from a document. Stable markers prevent repeated extraction from duplicating tasks; completing a linked task updates its source checkbox.
+From a terminal, install the bundled `bp` command with `npm link` and use `bp show`, `bp today "text"`, `bp inbox "text"`, or `bp task "text" --project project-slug`. It also reads piped text, such as `git status --short | bp today`. Set `BP_URL` when the app is not on `http://127.0.0.1:5173`.
+
+The Markdown editor highlights syntax, continues lists and checkboxes on Enter, and offers block suggestions when you type `/` at the start of a line or press Ctrl+Space. It supports formatting buttons, Ctrl/Cmd+B and Ctrl/Cmd+I, search, and undo. It autosaves without changing whether your text ends in a newline, retains local drafts, detects conflicting saves, and keeps up to 50 document versions. Use **Link checklist to work** to extract Markdown checkboxes from a document. Stable markers prevent repeated extraction from duplicating tasks; completing a linked task updates its source checkbox.
 
 Import Markdown with a preview, export individual documents or a project's context as Markdown, or download a full workspace backup. Baseplate has no embedded AI or repository integration.
 

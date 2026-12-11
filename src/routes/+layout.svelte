@@ -8,7 +8,7 @@
 <svelte:head>
 	<link rel="icon" href="/icon.svg" />
 	<link rel="manifest" href="/manifest.webmanifest" />
-	<meta name="theme-color" content="#111513" />
+	<meta name="theme-color" content="#f3f1eb" />
 	<title>Baseplate</title>
 </svelte:head>
 

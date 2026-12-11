@@ -2,39 +2,89 @@
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { api } from '$lib/client/api';
-	import { formatDate, todayDate } from '$lib/utils/dates';
+	import { formatDate } from '$lib/utils/dates';
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
 	import TaskNode from '$lib/components/tasks/TaskNode.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import type { TodayTask } from '$lib/types/models';
 	import type { PageData } from './$types';
 	let { data }: { data: PageData } = $props();
-	let noteOpen = $state(false),
-		error = $state('');
+	let editor = $state<MarkdownEditor>();
+	let busy = $state(false),
+		error = $state(''),
+		message = $state('');
+	let taskTitle = $state(''),
+		taskProjectId = $state(''),
+		linkProjectId = $state('');
+	const shell = $derived(page.data.shell);
+	const quickWorkId = $derived(shell.allProjects.find((p) => p.slug === 'quick-work')?.id ?? '');
 	const today = $derived(data.dailyMeta.note_date);
 	const focus = $derived(data.todayTasks.filter((t) => t.focused));
 	const overdue = $derived(
 		data.todayTasks.filter((t) => !t.focused && t.due_at && t.due_at < today)
 	);
-	const planned = $derived(
+	const other = $derived(
 		data.todayTasks.filter((t) => !t.focused && !(t.due_at && t.due_at < today))
 	);
 	const sections = $derived([
-		{ title: 'Your focus', description: 'The work you chose to move forward.', items: focus },
-		{
-			title: 'Overdue',
-			description: 'Past-due commitments. Complete them or make a new plan.',
-			items: overdue
-		},
-		{
-			title: 'Planned & in progress',
-			description: 'Planned work and things already in progress.',
-			items: planned
-		}
+		{ title: 'Focus', items: focus },
+		{ title: 'Overdue', items: overdue },
+		{ title: 'Planned', items: other }
 	]);
-	const shell = $derived(page.data.shell);
 	function taskProject(task: TodayTask) {
-		return shell.allProjects.find((p) => p.id === task.project_id)!;
+		return shell.allProjects.find((p) => p.id === task.project_id);
+	}
+	async function carryForward() {
+		busy = true;
+		error = '';
+		message = '';
+		try {
+			if (!(await editor?.flush())) return;
+			const result = await api<{ added: number }>('/api/daily/carry-forward', {});
+			await invalidateAll();
+			message = `${result.added} item${result.added === 1 ? '' : 's'} carried forward.`;
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function addTask() {
+		if (!taskTitle.trim()) return;
+		busy = true;
+		error = '';
+		try {
+			await api('/api/tasks', {
+				projectId: taskProjectId || quickWorkId,
+				title: taskTitle,
+				scheduledFor: today
+			});
+			taskTitle = '';
+			await invalidateAll();
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
+	}
+	async function linkCheckboxes() {
+		busy = true;
+		error = '';
+		message = '';
+		try {
+			if (!(await editor?.flush())) return;
+			const result = await api<{ tasks: unknown[] }>(`/api/notes/${data.daily.note.id}/extract`, {
+				projectId: linkProjectId || quickWorkId
+			});
+			await invalidateAll();
+			message = result.tasks.length
+				? `${result.tasks.length} task${result.tasks.length === 1 ? '' : 's'} added.`
+				: 'No new checkboxes.';
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			busy = false;
+		}
 	}
 	async function reminder(id: string, snooze = false) {
 		try {
@@ -55,110 +105,153 @@
 	}
 </script>
 
-<div class="page">
-	<header class="page-heading">
+<div class="page today-page">
+	<header class="page-heading today-heading">
 		<div>
-			<p class="eyebrow">{formatDate(today)}</p>
 			<h1>Today</h1>
-			<p class="subtitle">Your focus, deadlines, and next steps.</p>
+			<p class="today-date">
+				{new Intl.DateTimeFormat('en-US', {
+					weekday: 'long',
+					month: 'long',
+					day: 'numeric'
+				}).format(new Date(`${today}T12:00:00`))}
+			</p>
 		</div>
-		<button
-			class="button"
-			onclick={() => window.dispatchEvent(new CustomEvent('bp:create', { detail: 'task' }))}
-			><Icon name="plus" size={18} />Add a task</button
-		>
+		<button class="button" onclick={() => window.dispatchEvent(new CustomEvent('bp:create'))}>
+			<Icon name="plus" size={17} />Capture
+		</button>
 	</header>
-	{#if error}<p class="error">{error}</p>{/if}
-	{#if shell.reminders.length}<section class="reminders">
-			<h2><Icon name="clock" size={19} />Time to follow up</h2>
-			{#each shell.reminders as item}<div class="reminder-row">
+	{#if error}<p class="error today-feedback" role="alert">{error}</p>{/if}
+	{#if message}<p class="notice success today-feedback" role="status">{message}</p>{/if}
+	{#if shell.reminders.length}
+		<section class="reminders" aria-label="Reminders">
+			<h2>Reminders</h2>
+			{#each shell.reminders as item}
+				<div class="reminder-row">
 					<a href={`/projects/${item.projectSlug}#task-${item.id}`}
 						>{item.title}<small>{item.projectTitle}</small></a
-					><button class="button small" onclick={() => reminder(item.id, true)}>In an hour</button
-					><button class="button quiet small" onclick={() => reminder(item.id)}>Dismiss</button>
-				</div>{/each}
-			<p class="muted small-text">
-				Reminders stay here until acknowledged, including ones missed while you were away.
-			</p>
-		</section>{/if}
+					>
+					<button class="button small" onclick={() => reminder(item.id, true)}>In an hour</button>
+					<button class="button quiet small" onclick={() => reminder(item.id)}>Dismiss</button>
+				</div>
+			{/each}
+		</section>
+	{/if}
 	<div class="today-layout">
-		<div class="work-column">
-			{#each sections as section}{#if section.items.length}<section class="work-section">
-						<div class="section-heading">
-							<div>
-								<h2>{section.title}<span class="count">{section.items.length}</span></h2>
-								<p class="muted">{section.description}</p>
-							</div>
-						</div>
-						<div class="task-list">
-							{#each section.items as task (task.id)}{#if taskProject(task)}<div class="today-task">
-										<a class="task-project-link" href={`/projects/${task.projectSlug}`}
-											>{task.projectTitle}</a
-										><TaskNode item={{ ...task, children: [] }} project={taskProject(task)} />
-									</div>{/if}{/each}
-						</div>
-					</section>{/if}{/each}
-			{#if !data.todayTasks.length}<div class="welcome-card">
-					<span class="welcome-icon"><Icon name="today" size={32} /></span>
-					<h2>No tasks planned for today</h2>
-					<p>
-						Pick a task from Work and pin it here, or capture something new. Your day doesn’t need
-						to be crowded.
-					</p>
-					<div class="actions">
-						<a href="/tasks" class="button primary"
-							>Choose your focus<Icon name="arrow" size={17} /></a
-						><button
-							class="button"
-							onclick={() => window.dispatchEvent(new CustomEvent('bp:create'))}
-							>Quick capture</button
-						>
-					</div>
-				</div>{/if}
-		</div>
-		<aside class="today-aside">
-			<section class="quiet-card">
-				<p class="eyebrow">Inbox</p>
-				<h2>Capture now. Organize later.</h2>
-				<p class="muted">Capture them in your inbox. Give them a home when you’re ready.</p>
-				<button class="text-link" onclick={() => window.dispatchEvent(new CustomEvent('bp:create'))}
-					>Capture a thought<Icon name="arrow" size={16} /></button
-				>{#if shell.captureCount}<a href="/inbox" class="inbox-link"
-						>{shell.captureCount} item{shell.captureCount === 1 ? '' : 's'} to sort</a
+		<section class="today-note" aria-labelledby="today-note-title">
+			<div class="today-section-head">
+				<div>
+					<h2 id="today-note-title">Note</h2>
+				</div>
+				{#if data.yesterdayNote}<a
+						class="text-link"
+						href={`/notes/daily/${data.yesterdayNote.date}`}
+						>Previous note <Icon name="arrow" size={16} /></a
 					>{/if}
-			</section>
-			<section class="recent-section">
-				<h3>Pick up a project</h3>
-				{#each shell.activeProjects.filter((p) => p.status === 'active').slice(0, 4) as project}<a
-						href={`/projects/${project.slug}`}
-						><span class="project-dot"></span><span
-							>{project.title}<small>{project.openTaskCount} open tasks</small></span
-						><Icon name="chevron" size={15} /></a
-					>{/each}
-			</section>
-		</aside>
-	</div>
-	<section class="daily-section">
-		<button
-			class="disclosure-heading"
-			onclick={() => (noteOpen = !noteOpen)}
-			aria-expanded={noteOpen}
-			><span
-				><Icon name="notes" size={19} /><strong>Your daily note</strong><span class="muted"
-					>A record of the day</span
-				></span
-			><span>{noteOpen ? '−' : '+'}</span></button
-		>{#if noteOpen}{#key data.daily.note.id}<MarkdownEditor
+			</div>
+			{#if data.carryForward?.items.length}
+				<div class="carry-strip">
+					<div>
+						<strong
+							>{data.carryForward.items.length} open item{data.carryForward.items.length === 1
+								? ''
+								: 's'} from {formatDate(data.carryForward.fromDate)}</strong
+						>
+						<p>
+							{data.carryForward.items.slice(0, 2).join(' · ')}{data.carryForward.items.length > 2
+								? '…'
+								: ''}
+						</p>
+					</div>
+					<button class="button small" onclick={carryForward} disabled={busy}>Carry forward</button>
+				</div>
+			{/if}
+			{#key data.daily.note.id}
+				<MarkdownEditor
+					bind:this={editor}
 					value={data.daily.body}
 					revision={data.daily.revision}
 					noteId={data.daily.note.id}
 					saveUrl={`/api/notes/${data.daily.note.id}/content`}
 					previewHtml={data.daily.html}
 					label="Daily note"
-				/>{/key}{/if}{#if data.yesterdayNote}<a
-				class="text-link small-text"
-				href={`/notes/daily/${data.yesterdayNote.date}`}
-				>Previous daily note · {formatDate(data.yesterdayNote.date)}</a
-			>{/if}
-	</section>
+				/>
+			{/key}
+			<div class="note-action-row">
+				<span>Checkbox syntax: <code>- [ ] task</code></span>
+				<div>
+					<select bind:value={linkProjectId} aria-label="Project for note checkboxes">
+						<option value="">Quick Work</option>
+						{#each shell.allProjects.filter((p) => p.slug !== 'quick-work') as project}<option
+								value={project.id}>{project.title}</option
+							>{/each}
+					</select>
+					<button class="button small" onclick={linkCheckboxes} disabled={busy}
+						>Track checkboxes</button
+					>
+				</div>
+			</div>
+			{#if data.previousDaily}
+				<details class="previous-daily">
+					<summary>Previous note · {formatDate(data.previousDaily.date)}</summary>
+					<div class="prose">{@html data.previousDaily.html}</div>
+				</details>
+			{/if}
+		</section>
+		<aside class="today-work" aria-labelledby="today-work-title">
+			<div class="today-section-head">
+				<div>
+					<h2 id="today-work-title">
+						Tasks <span class="count">{data.todayTasks.length}</span>
+					</h2>
+				</div>
+				<a href="/tasks" class="text-link">All work <Icon name="arrow" size={16} /></a>
+			</div>
+			<form
+				class="today-add-task"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void addTask();
+				}}
+			>
+				<input
+					bind:value={taskTitle}
+					aria-label="New task for today"
+					placeholder="Add a task for today…"
+					maxlength="240"
+				/>
+				<button class="icon-button" aria-label="Add task" disabled={busy || !taskTitle.trim()}
+					><Icon name="plus" size={19} /></button
+				>
+				<select bind:value={taskProjectId} aria-label="Project for new task">
+					<option value="">Quick Work</option>
+					{#each shell.allProjects.filter((p) => p.slug !== 'quick-work') as project}<option
+							value={project.id}>{project.title}</option
+						>{/each}
+				</select>
+			</form>
+			{#each sections as section}
+				{#if section.items.length}
+					<section class="today-task-section">
+						<h3>{section.title} <span>{section.items.length}</span></h3>
+						<div class="task-list">
+							{#each section.items as task (task.id)}
+								{@const project = taskProject(task)}
+								{#if project}<div class="today-task">
+										<a class="task-project-link" href={`/projects/${task.projectSlug}`}
+											>{task.projectTitle}</a
+										>
+										<TaskNode item={{ ...task, children: [] }} {project} />
+									</div>{/if}
+							{/each}
+						</div>
+					</section>
+				{/if}
+			{/each}
+			{#if !data.todayTasks.length}<p class="today-empty">No tasks for today.</p>{/if}
+			{#if shell.captureCount}<a href="/inbox" class="today-inbox"
+					>Inbox <span>{shell.captureCount} to sort</span><Icon name="arrow" size={16} /></a
+				>{/if}
+		</aside>
+	</div>
 </div>

@@ -64,9 +64,9 @@
 <div class="page">
 	<header class="page-heading">
 		<div>
-			<p class="eyebrow">Find the thread again</p>
+			<p class="eyebrow">Workspace</p>
 			<h1>Search</h1>
-			<p class="subtitle">Across project names, task context, and the words in your notes.</p>
+			<p class="subtitle">Search projects, tasks, and notes.</p>
 		</div>
 	</header>
 	<div class="filter-bar">
@@ -74,7 +74,7 @@
 			><Icon name="search" /><input
 				aria-label="Search workspace"
 				bind:value={q}
-				placeholder="What are you looking for?"
+				placeholder="Search workspace…"
 			/></label
 		><select aria-label="Search type" bind:value={type}
 			><option value="all">Everything</option><option value="project">Projects</option><option
@@ -120,11 +120,11 @@
 				></a
 			>{:else}{#if !loading}<div class="empty">
 					<Icon name="search" size={30} />
-					<h2>{q ? 'No matches yet.' : 'Your work is worth finding.'}</h2>
+					<h2>{q ? 'No results' : 'Search your workspace'}</h2>
 					<p>
 						{q
 							? 'Try a different word or broaden the filters.'
-							: 'Search a phrase, a project, or a decision you want to revisit.'}
+							: 'Enter a project, task, or note title, or a phrase from a document.'}
 					</p>
 				</div>{/if}{/each}
 	</div>
