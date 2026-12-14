@@ -165,6 +165,12 @@
 		});
 	}
 
+	export function selectedText(): string {
+		if (!view) return '';
+		const { from, to } = view.state.selection.main;
+		return view.state.doc.sliceString(from, to);
+	}
+
 	export function wrapSelection(mark: string, fallback: string) {
 		if (!view) return;
 		const { from, to } = view.state.selection.main;

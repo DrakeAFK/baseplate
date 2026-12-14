@@ -12,7 +12,8 @@
 		noteId = '',
 		label = 'Note',
 		previewHtml = '',
-		onSaved = (_: unknown) => {}
+		onSaved = (_: unknown) => {},
+		onCreateTask
 	}: {
 		value: string;
 		saveUrl: string;
@@ -21,6 +22,7 @@
 		label?: string;
 		previewHtml?: string;
 		onSaved?: (payload: unknown) => void;
+		onCreateTask?: (selectedText: string) => Promise<void>;
 	} = $props();
 	let draft = $state(untrack(() => value)),
 		saved = $state(untrack(() => value)),
@@ -35,7 +37,8 @@
 		linkQuery = $state(''),
 		conflict = $state<{ body: string; revision: string } | null>(null),
 		versions = $state<Array<{ id: number; body: string; created_at: string }>>([]),
-		links = $state<Array<{ object_type: string; object_id: string; title: string }>>([]);
+		links = $state<Array<{ object_type: string; object_id: string; title: string }>>([]),
+		creatingTask = $state(false);
 	let source = $state<MarkdownSource>(null!),
 		attachment = $state<HTMLInputElement>(null!);
 	let timer: ReturnType<typeof setTimeout> | undefined,
@@ -138,6 +141,24 @@
 	}
 	export async function flush(): Promise<boolean> {
 		return save();
+	}
+	async function createTaskFromSelection() {
+		if (creatingTask) return;
+		const selected = source?.selectedText().trim();
+		if (!selected) {
+			message = 'Select text in the note first.';
+			return;
+		}
+		creatingTask = true;
+		try {
+			if (!(await flush())) return;
+			await onCreateTask?.(selected);
+			message = 'Task created and linked to this note.';
+		} catch (error) {
+			message = (error as Error).message;
+		} finally {
+			creatingTask = false;
+		}
 	}
 	async function save(): Promise<boolean> {
 		clearTimeout(timer);
@@ -246,30 +267,47 @@
 					mode = 'edit';
 					await tick();
 					source?.refreshAndFocus();
-				}}>Write</button
-			><button
+				}}
+			>
+				Write
+			</button><button
 				class:active={mode === 'preview'}
 				onclick={async () => {
 					if (await save()) mode = 'preview';
-				}}>Read</button
+				}}
 			>
+				Read
+			</button>
 		</div>
 		<div class="editor-tools">
+			{#if onCreateTask && mode === 'edit'}<button
+					class="button small quiet"
+					title="Select text in the note, then make a linked task"
+					disabled={creatingTask}
+					onclick={createTaskFromSelection}
+				>
+					Task from selection
+				</button>{/if}
 			{#if noteId}<button
 					class="icon-button"
 					title="Insert link"
 					aria-label="Insert workspace link"
-					onclick={() => (linkOpen = true)}><Icon name="link" size={18} /></button
-				><button class="button small quiet" onclick={() => attachment.click()}>Attach</button><input
-					hidden
-					type="file"
-					bind:this={attachment}
-					onchange={upload}
-				/><button class="button small quiet" onclick={showHistory}>History</button>{/if}<span
+					onclick={() => (linkOpen = true)}
+				>
+					<Icon name="link" size={18} />
+				</button><button class="button small quiet" onclick={() => attachment.click()}>
+					Attach
+				</button><input hidden type="file" bind:this={attachment} onchange={upload} /><button
+					class="button small quiet"
+					onclick={showHistory}
+				>
+					History
+				</button>{/if}<span
 				class:save-error={saveStatus === 'error' || saveStatus === 'conflict'}
 				class="save-state"
 				role="status"
-				>{saveStatus === 'saving'
+			>
+				{saveStatus === 'saving'
 					? 'Saving…'
 					: saveStatus === 'unsaved'
 						? 'Unsaved'
@@ -277,12 +315,14 @@
 							? 'Changed elsewhere'
 							: saveStatus === 'error'
 								? 'Not saved'
-								: 'Saved'}</span
-			>{#if dirty}<button
+								: 'Saved'}
+			</span>{#if dirty}<button
 					class="button small"
 					onclick={() => void save()}
-					disabled={saveStatus === 'saving' || !!conflict}>Save</button
-				>{/if}
+					disabled={saveStatus === 'saving' || !!conflict}
+				>
+					Save
+				</button>{/if}
 		</div>
 	</div>
 	{#if mode === 'edit'}<div class="editor-formatting" aria-label="Markdown formatting">
@@ -292,23 +332,27 @@
 			<button
 				type="button"
 				title="Bold · Ctrl/Cmd+B"
-				onclick={() => source?.wrapSelection('**', 'bold text')}><strong>B</strong></button
+				onclick={() => source?.wrapSelection('**', 'bold text')}
 			>
+				<strong>B</strong>
+			</button>
 			<button
 				type="button"
 				title="Italic · Ctrl/Cmd+I"
-				onclick={() => source?.wrapSelection('*', 'italic text')}><em>I</em></button
+				onclick={() => source?.wrapSelection('*', 'italic text')}
 			>
-			<button type="button" title="Inline code" onclick={() => source?.wrapSelection('`', 'code')}
-				>Code</button
-			>
+				<em>I</em>
+			</button>
+			<button type="button" title="Inline code" onclick={() => source?.wrapSelection('`', 'code')}>
+				Code
+			</button>
 			<span class="format-divider"></span>
-			<button type="button" title="Bullet list" onclick={() => source?.prefixLine('- ')}
-				>List</button
-			>
-			<button type="button" title="Checkbox" onclick={() => source?.prefixLine('- [ ] ')}
-				>☐ Task</button
-			>
+			<button type="button" title="Bullet list" onclick={() => source?.prefixLine('- ')}>
+				List
+			</button>
+			<button type="button" title="Checkbox" onclick={() => source?.prefixLine('- [ ] ')}>
+				☐ Task
+			</button>
 			<span class="format-hint">Type / for blocks · Ctrl+Space for suggestions</span>
 		</div>{/if}
 	{#if message}<p class="editor-message" role="status">{message}</p>{/if}
@@ -326,23 +370,29 @@
 						conflict = null;
 						localStorage.removeItem(key);
 						saveStatus = 'saved';
-					}}>Use current version</button
-				><button
+					}}
+				>
+					Use current version
+				</button><button
 					class="button"
 					onclick={() => {
 						insert(`\n\n## Recovered version\n\n${conflict!.body}`);
 						base = conflict!.revision;
 						conflict = null;
 						void save();
-					}}>Keep both</button
-				><button
+					}}
+				>
+					Keep both
+				</button><button
 					class="button primary"
 					onclick={() => {
 						base = conflict!.revision;
 						conflict = null;
 						void save();
-					}}>Save my draft instead</button
+					}}
 				>
+					Save my draft instead
+				</button>
 			</div>
 		</div>{/if}
 	<div hidden={mode !== 'edit'}>
@@ -365,15 +415,13 @@
 			{@html html}
 		</div>{/if}
 	<div class="editor-footer">
-		<span>Markdown · {draft.trim() ? draft.trim().split(/\s+/).length : 0} words</span><span
-			>⌘ / Ctrl S to save</span
-		>
+		<span>Markdown · {draft.trim() ? draft.trim().split(/\s+/).length : 0} words</span><span>
+			⌘ / Ctrl S to save
+		</span>
 	</div>
 </div>
-{#if history}<Modal title="Document history" onClose={() => (history = false)}
-		><p class="muted">
-			The last 50 saved versions. Restoring keeps the current version in history.
-		</p>
+{#if history}<Modal title="Document history" onClose={() => (history = false)}>
+		<p class="muted">The last 50 saved versions. Restoring keeps the current version in history.</p>
 		<div class="history-list">
 			{#each versions as version}<details>
 					<summary>{new Date(version.created_at).toLocaleString()}</summary>
@@ -384,25 +432,29 @@
 							draft = version.body;
 							history = false;
 							changed();
-						}}>Restore this version</button
+						}}
 					>
+						Restore this version
+					</button>
 				</details>{/each}
-		</div></Modal
-	>{/if}
-{#if linkOpen}<Modal title="Link to your workspace" onClose={() => (linkOpen = false)}
-		><label
-			>Find a project, task, or note<input
+		</div>
+	</Modal>{/if}
+{#if linkOpen}<Modal title="Link to your workspace" onClose={() => (linkOpen = false)}>
+		<label>
+			Find a project, task, or note<input
 				bind:value={linkQuery}
 				placeholder="Start typing a title…"
-			/></label
-		>
+			/>
+		</label>
 		<div class="command-results">
 			{#each links as link}<button
 					onclick={() => {
 						insert(`[[${link.object_type}/${link.object_id}|${link.title.replace(/[\]|]/g, '')}]]`);
 						linkOpen = false;
-					}}><span>{link.title}</span><small>{link.object_type}</small></button
-				>{/each}
+					}}
+				>
+					<span>{link.title}</span><small>{link.object_type}</small>
+				</button>{/each}
 		</div>
-		<p class="muted">Links stay connected when you rename an item.</p></Modal
-	>{/if}
+		<p class="muted">Links stay connected when you rename an item.</p>
+	</Modal>{/if}

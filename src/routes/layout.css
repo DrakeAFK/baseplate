@@ -990,28 +990,64 @@ main {
 	color: var(--accent);
 	border-bottom-color: var(--accent);
 }
-.overview-link {
+.project-workspace {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(250px, 300px);
+	align-items: start;
+	gap: 32px;
+}
+.project-task-column {
+	min-width: 0;
+}
+.project-context {
+	min-width: 0;
+	border: 1px solid var(--line);
+	background: var(--surface);
+	padding: 20px;
+	border-radius: var(--radius);
+}
+.project-context-heading {
 	display: flex;
 	align-items: center;
-	gap: 16px;
-	border: 1px solid var(--line);
-	padding: 19px 22px;
-	margin-top: 24px;
-	border-radius: var(--radius);
-	color: var(--muted);
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 10px;
 }
-.overview-link > span {
-	flex: 1;
-}
-.overview-link strong {
-	font-size: 0.9rem;
-	color: var(--text);
-	font-weight: 550;
-}
-.overview-link small {
-	display: block;
-	margin-top: 3px;
+.project-context-heading .text-link {
 	font-size: 0.76rem;
+}
+.project-brief {
+	font-size: 0.85rem;
+	line-height: 1.65;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.project-context-group {
+	border-top: 1px solid var(--line);
+	margin-top: 19px;
+	padding-top: 16px;
+}
+.project-context-group h3 {
+	font-size: 0.72rem;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+	margin-bottom: 8px;
+}
+.project-context-group a {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 7px 0;
+	font-size: 0.82rem;
+}
+.project-context-group a:hover,
+.project-context-heading a:hover {
+	color: var(--accent);
+}
+.project-context-group a span {
+	overflow-wrap: anywhere;
 }
 .document-list {
 	display: grid;
@@ -1275,6 +1311,8 @@ main {
 	display: flex;
 	align-items: center;
 	gap: 5px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
 }
 .save-state {
 	font-size: 0.68rem;
@@ -2211,6 +2249,72 @@ main {
 .today-task-section {
 	margin-bottom: 27px;
 }
+.today-focus-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 9px;
+}
+.today-focus-heading .text-link {
+	font-size: 0.74rem;
+}
+.today-focus-heading h3 {
+	margin-bottom: 0;
+}
+.today-focus-empty {
+	border: 1px dashed var(--line);
+	background: var(--surface);
+	padding: 15px;
+	font-size: 0.8rem;
+	color: var(--muted);
+}
+.today-show-more {
+	margin-top: 10px;
+	font-size: 0.77rem;
+}
+.focus-picker > .muted {
+	font-size: 0.83rem;
+	margin-bottom: 14px;
+}
+.focus-picker-list {
+	max-height: min(50vh, 420px);
+	overflow: auto;
+	margin-top: 14px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+}
+.focus-picker-list button {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 18px;
+	width: 100%;
+	padding: 12px 14px;
+	border: 0;
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+	text-align: left;
+	font-size: 0.84rem;
+}
+.focus-picker-list button:last-child {
+	border-bottom: 0;
+}
+.focus-picker-list button:hover {
+	background: var(--surface-raised);
+}
+.focus-picker-list button span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.focus-picker-list button small {
+	display: block;
+	color: var(--muted);
+	margin-top: 2px;
+}
+.focus-picker-list > p {
+	padding: 18px;
+}
 .today-task-section h3 {
 	display: flex;
 	justify-content: space-between;
@@ -2268,6 +2372,12 @@ main {
 	}
 }
 @media (max-width: 850px) {
+	.project-workspace {
+		grid-template-columns: 1fr;
+	}
+	.project-context {
+		grid-row: 1;
+	}
 	.today-layout {
 		grid-template-columns: 1fr;
 		gap: 36px;
